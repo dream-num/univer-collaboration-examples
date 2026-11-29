@@ -26,7 +26,7 @@ times, so clients continue collaborating without any change to the data.
 | Data | Handling |
 | --- | --- |
 | Documents (Sheet, Doc, Slide, Board, Base, PDF) | Every snapshot and every change, with revision numbers, authors and times unchanged |
-| Cell data | Written to the target bucket; identical blocks are stored once |
+| Cell data | Written to the target bucket with a `universer` block ID prefix |
 | Images, PDFs and other files | Not copied; registered with the SDK file service under the same file ID |
 | Comments | Migrated with their authors and times |
 | Documents in the trash | Stay in the trash and can be restored |
@@ -100,7 +100,6 @@ pnpm migrate --manifest migration.jsonl
 | `--unit <id>` | Migrate only this document; repeatable |
 | `--concurrency <n>` | Documents migrated at the same time, default 4 |
 | `--no-verify` | Skip the replay verification |
-| `--no-block-dedupe` | Store identical cell blocks separately |
 | `--default-creator <id>` | User ID recorded when the creator is empty, default `universer-migration` |
 | `--manifest <path>` | Result file, default `universer-migration-manifest.jsonl` |
 

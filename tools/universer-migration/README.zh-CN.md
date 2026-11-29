@@ -23,7 +23,7 @@ Collaboration SDK 中提供。本工具面向已经在 Universer 中保存了文
 | 数据 | 处理方式 |
 | --- | --- |
 | 文档（Sheet、Doc、Slide、Board、Base、PDF） | 全部快照和全部修改记录原样迁移，修订号、作者、时间不变 |
-| 单元格数据 | 写入目标存储桶，内容相同的块只存一份 |
+| 单元格数据 | 写入目标存储桶，block ID 统一加 `universer` 前缀 |
 | 图片、PDF 等文件 | 不复制，只在 SDK 文件服务中登记，文件 ID 不变 |
 | 评论 | 迁移，保留作者和时间 |
 | 回收站中的文档 | 迁移后仍在回收站，可以恢复 |
@@ -93,7 +93,6 @@ pnpm migrate --manifest migration.jsonl
 | `--unit <id>` | 只迁移指定文档，可重复 |
 | `--concurrency <n>` | 同时迁移的文档数，默认 4 |
 | `--no-verify` | 跳过回放校验 |
-| `--no-block-dedupe` | 不合并内容相同的单元格数据块 |
 | `--default-creator <id>` | 创建者为空时使用的用户 ID，默认 `universer-migration` |
 | `--manifest <path>` | 结果文件路径，默认 `universer-migration-manifest.jsonl` |
 

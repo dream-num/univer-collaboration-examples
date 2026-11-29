@@ -21,15 +21,17 @@ import type { DatabaseContext, UnitMetadata } from "@univerjs-pro/collaboration-
 import type { ISheetBlock, ISnapshot } from "@univerjs/protocol";
 import pg from "pg";
 import type { Pool } from "pg";
-import type { SourceChangeset, SourceComment, SourceFile, SourceUnitRow } from "../model.js";
+import type { SourceChangeset, SourceComment, SourceFile, SourceSnapshot, SourceUnitRow } from "../model.js";
 
 const SUPPORTED_SCHEMA_VERSIONS: Readonly<Record<string, number>> = { "core-s3": 1, comment: 1 };
 const CHANGESET_INSERT_BATCH = 200;
 const MIGRATION_USER_ID = "universer-migration";
+export const MIGRATED_BLOCK_ID_PREFIX = "universer";
 
 export interface TargetUnitState {
   readonly headRevision: number;
   readonly deletedStatus: "soft" | "hard" | null;
+  readonly deletedAtMs: number | null;
   /** Highest stored snapshot revision. */
   readonly snapshotRevision: number;
 }
@@ -85,7 +87,7 @@ export class TargetStore {
 
   async getUnitState(unitID: string): Promise<TargetUnitState | null> {
     const { rows } = await this._pool.query(
-      `SELECT u.head_revision, u.deleted_status,
+      `SELECT u.head_revision, u.deleted_status, u.deleted_at_ms,
               (SELECT max(revision) FROM collaboration.snapshots s WHERE s.unit_id = u.unit_id) AS snapshot_revision
        FROM collaboration.units u WHERE u.unit_id = $1`,
       [unitID],
@@ -95,6 +97,7 @@ export class TargetStore {
     return {
       headRevision: Number(row.head_revision),
       deletedStatus: row.deleted_status ?? null,
+      deletedAtMs: row.deleted_at_ms === null ? null : Number(row.deleted_at_ms),
       snapshotRevision: Number(row.snapshot_revision ?? 0),
     };
   }
@@ -107,6 +110,7 @@ export class TargetStore {
     snapshot: ISnapshot,
     sheetBlocks: readonly ISheetBlock[],
   ): Promise<void> {
+    const prefixed = prefixSnapshotBlocks({ snapshot, sheetBlocks });
     const result = await this._core.createUnit(context({ unitID: unit.unitID, type: unit.type }), {
       record: {
         unitID: unit.unitID,
@@ -116,8 +120,8 @@ export class TargetStore {
         createdAt: unit.createdAtMs,
         metadata,
       },
-      snapshot,
-      sheetBlocks,
+      snapshot: prefixed.snapshot,
+      sheetBlocks: prefixed.sheetBlocks,
     });
     if (result.status !== "created") throw new Error("Unit already exists in the target");
   }
@@ -163,9 +167,10 @@ export class TargetStore {
   }
 
   async saveSnapshot(snapshot: ISnapshot, sheetBlocks: readonly ISheetBlock[]): Promise<void> {
+    const prefixed = prefixSnapshotBlocks({ snapshot, sheetBlocks });
     await this._core.saveSnapshot(context({ unitID: snapshot.unitID, type: snapshot.type, revision: snapshot.rev }), {
-      snapshot,
-      sheetBlocks,
+      snapshot: prefixed.snapshot,
+      sheetBlocks: prefixed.sheetBlocks,
     });
   }
 
@@ -301,4 +306,25 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
 function contentTypeOf(name: string): string {
   const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
   return CONTENT_TYPES[extension] ?? "application/octet-stream";
+}
+
+/** Namespaces migrated Sheet block IDs (`universer<sourceID>`) so they stay distinct from SDK content hashes. */
+export function migratedBlockID(sourceBlockID: string): string {
+  return `${MIGRATED_BLOCK_ID_PREFIX}${sourceBlockID}`;
+}
+
+/** Applies `migratedBlockID` to a snapshot's `blockMeta` and its `ISheetBlock` entries. */
+export function prefixSnapshotBlocks(source: SourceSnapshot): SourceSnapshot {
+  const workbook = source.snapshot.workbook;
+  if (!workbook) return source;
+  const blockMeta = Object.fromEntries(
+    Object.entries(workbook.blockMeta).map(([sheetID, meta]) => [
+      sheetID,
+      { ...meta, blocks: meta.blocks.map(migratedBlockID) },
+    ]),
+  );
+  return {
+    snapshot: { ...source.snapshot, workbook: { ...workbook, blockMeta } },
+    sheetBlocks: source.sheetBlocks.map((block) => ({ ...block, id: migratedBlockID(block.id) })),
+  };
 }

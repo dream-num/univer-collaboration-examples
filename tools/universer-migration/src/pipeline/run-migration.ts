@@ -64,7 +64,6 @@ export async function runMigration(config: MigrationConfig, onProgress?: Progres
       reader: new UnitReader(database, new UniverserBlobStore(sourceS3, config.source.s3.bucket)),
       ...(target ? { target } : {}),
       ...(verifier ? { verifier } : {}),
-      blockDedupe: config.blockDedupe,
       defaultCreatorID: config.defaultCreatorID,
     });
 

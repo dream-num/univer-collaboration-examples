@@ -32,13 +32,12 @@ Run
   --concurrency <n>             units migrated at the same time (default 4)
   --dry-run                     read and rebuild the source only, write nothing
   --no-verify                   skip replaying each migrated unit to its head
-  --no-block-dedupe             store every snapshot's blocks as Universer did
   --default-creator <id>        creator for units without one (default universer-migration)
   --manifest <path>             result file (default universer-migration-manifest.jsonl)
   -h, --help
 `;
 
-function main(): Promise<number> {
+async function main(): Promise<number> {
   const { values } = parseArgs({
     options: {
       "source-database-url": { type: "string" },
@@ -56,7 +55,6 @@ function main(): Promise<number> {
       concurrency: { type: "string" },
       "dry-run": { type: "boolean" },
       "no-verify": { type: "boolean" },
-      "no-block-dedupe": { type: "boolean" },
       "default-creator": { type: "string" },
       manifest: { type: "string" },
       help: { type: "boolean", short: "h" },
@@ -64,7 +62,7 @@ function main(): Promise<number> {
   });
   if (values.help) {
     process.stdout.write(HELP);
-    return Promise.resolve(0);
+    return 0;
   }
   const env = process.env;
   const s3 = (
@@ -114,7 +112,6 @@ function main(): Promise<number> {
     concurrency: Number(values.concurrency ?? 4),
     dryRun: values["dry-run"] ?? false,
     verify: !(values["no-verify"] ?? false),
-    blockDedupe: !(values["no-block-dedupe"] ?? false),
     defaultCreatorID: values["default-creator"] ?? "universer-migration",
     manifestPath: values.manifest ?? "universer-migration-manifest.jsonl",
   };

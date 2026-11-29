@@ -38,8 +38,6 @@ export interface MigrationConfig {
   readonly concurrency: number;
   /** Read, rebuild and check the source without writing the target. */
   readonly dryRun: boolean;
-  /** Reuse an earlier block ID when a later snapshot stores identical block content. */
-  readonly blockDedupe: boolean;
   /** Replay every migrated Unit to its head with the SDK runtime. */
   readonly verify: boolean;
   /** Creator recorded when the Universer creator is empty (deployments without authentication). */
