@@ -1,17 +1,16 @@
 // Migrates one Unit. The steps run in this order, each in its own method:
-//   1. Read      – rebuild every snapshot, block and changeset from Universer.
-//   2. Prepare   – look at the target; a Unit that exists is resumed from its head.
-//   3. Create    – create the Unit with its revision 1 snapshot.
+//   1. Read       – rebuild every snapshot, block and changeset from Universer.
+//   2. Prepare    – look at the target; a Unit that exists is resumed from its head.
+//   3. Create     – create the Unit with its revision 1 snapshot.
 //   4. Changesets – append the missing revisions with their original times.
-//   5. Snapshots – store the remaining snapshots, reusing identical blocks.
+//   5. Snapshots  – store the remaining snapshots.
 //   6. Comments and files.
-//   7. Verify    – replay the target copy to its head with the SDK runtime.
-//   8. Deleted state – a Unit in the Universer trash is put in the SDK trash.
+//   7. Verify     – replay newly written Units to their head with the SDK runtime.
+//   8. Deleted state – sync the Universer trash state to the SDK trash.
 // Re-running is safe: every step only writes what the target does not have yet.
 import type { UnitMetadata } from "@univerjs-pro/collaboration-service";
 import type { SourceUnit, SourceUnitRow, UnitResult } from "../model.js";
 import type { UnitReader } from "../source/unit-reader.js";
-import { BlockDeduper } from "../target/block-dedupe.js";
 import type { TargetStore, TargetUnitState } from "../target/target-store.js";
 import type { ReplayVerifier } from "../verify/replay-verifier.js";
 
@@ -21,7 +20,6 @@ export interface UnitMigratorOptions {
   readonly target?: TargetStore;
   /** Absent when verification is turned off. */
   readonly verifier?: ReplayVerifier;
-  readonly blockDedupe: boolean;
   readonly defaultCreatorID: string;
 }
 
@@ -51,20 +49,40 @@ export class UnitMigrator {
       const state = await this._prepare(target, source);
       const counts: WriteCounts = { snapshots: 0, changesets: 0, blocks: 0, comments: 0, files: 0 };
       const metadata = unitMetadata(unit);
-      const deduper = this._options.blockDedupe ? new BlockDeduper() : undefined;
+      const needsCoreWrite =
+        !state ||
+        source.headRevision > state.headRevision ||
+        source.snapshots.some((snapshot) => snapshot.snapshot.rev > state.snapshotRevision);
+      const targetSoftDeleted = state?.deletedStatus === "soft";
+      const sourceSoftDeleted = unit.deletedAtMs !== null;
+      const softDeletedChanged =
+        state !== null && (targetSoftDeleted !== sourceSoftDeleted || state.deletedAtMs !== unit.deletedAtMs);
 
-      const head = state ? state.headRevision : await this._create(target, source, metadata, deduper, counts);
-      await this._appendChangesets(target, source, head, metadata, counts);
-      await this._saveSnapshots(target, source, state?.snapshotRevision ?? 1, deduper, counts);
+      let verified: boolean | undefined;
+      if (needsCoreWrite) {
+        if (targetSoftDeleted) await target.setSoftDeleted(unit.unitID, null);
+        const head = state ? state.headRevision : await this._create(target, source, metadata, counts);
+        await this._appendChangesets(target, source, head, metadata, counts);
+        await this._saveSnapshots(target, source, state?.snapshotRevision ?? 1, counts);
+        verified = await this._verify(source);
+        if (sourceSoftDeleted) await target.setSoftDeleted(unit.unitID, unit.deletedAtMs);
+      } else if (softDeletedChanged) {
+        await target.setSoftDeleted(unit.unitID, unit.deletedAtMs);
+      }
+
       counts.comments = await target.insertComments(unit.unitID, source.comments);
       counts.files = await target.registerFiles(source.files);
-      const verified = await this._verify(source);
-      if (unit.deletedAtMs !== null) await target.setSoftDeleted(unit.unitID, unit.deletedAtMs);
 
+      const updated =
+        counts.changesets > 0 ||
+        counts.snapshots > 0 ||
+        counts.comments > 0 ||
+        counts.files > 0 ||
+        softDeletedChanged;
       return {
         ...base,
-        status: !state ? "migrated" : counts.changesets || counts.snapshots ? "resumed" : "up-to-date",
-        softDeleted: unit.deletedAtMs !== null,
+        status: !state ? "migrated" : updated ? "resumed" : "up-to-date",
+        softDeleted: sourceSoftDeleted,
         sourceHead: source.headRevision,
         targetHead: source.headRevision,
         ...counts,
@@ -77,7 +95,7 @@ export class UnitMigrator {
     }
   }
 
-  /** Step 2. A soft-deleted target Unit is reactivated while it is written; step 8 restores the state. */
+  /** Step 2. Checks that an existing target Unit can safely receive missing revisions. */
   private async _prepare(target: TargetStore, source: SourceUnit): Promise<TargetUnitState | null> {
     const state = await target.getUnitState(source.unit.unitID);
     if (!state) return null;
@@ -85,7 +103,6 @@ export class UnitMigrator {
     if (state.headRevision > source.headRevision) {
       throw new Error(`Target head ${state.headRevision} is ahead of the source head ${source.headRevision}`);
     }
-    if (state.deletedStatus === "soft") await target.setSoftDeleted(source.unit.unitID, null);
     return state;
   }
 
@@ -94,16 +111,14 @@ export class UnitMigrator {
     target: TargetStore,
     source: SourceUnit,
     metadata: UnitMetadata,
-    deduper: BlockDeduper | undefined,
     counts: WriteCounts,
   ): Promise<number> {
     const first = source.snapshots[0];
     if (!first) throw new Error("Unit has no snapshot");
-    const { snapshot, sheetBlocks } = deduper ? deduper.dedupe(first) : first;
     const creatorID = source.unit.creator || this._options.defaultCreatorID;
-    await target.createUnit(source.unit, creatorID, metadata, snapshot, sheetBlocks);
+    await target.createUnit(source.unit, creatorID, metadata, first.snapshot, first.sheetBlocks);
     counts.snapshots += 1;
-    counts.blocks += sheetBlocks.length;
+    counts.blocks += first.sheetBlocks.length;
     return 1;
   }
 
@@ -120,28 +135,18 @@ export class UnitMigrator {
     counts.changesets = missing.length;
   }
 
-  /**
-   * Step 5. Every snapshot passes through the deduper in revision order, including ones stored in an
-   * earlier run, so a resumed run rewrites block IDs exactly as the first run did.
-   */
+  /** Step 5. */
   private async _saveSnapshots(
     target: TargetStore,
     source: SourceUnit,
     storedThrough: number,
-    deduper: BlockDeduper | undefined,
     counts: WriteCounts,
   ): Promise<void> {
-    const stored = new Set<string>();
-    for (const original of source.snapshots) {
-      const { snapshot, sheetBlocks } = deduper ? deduper.dedupe(original) : original;
-      if (snapshot.rev <= storedThrough) {
-        for (const block of sheetBlocks) stored.add(block.id);
-        continue;
-      }
+    for (const { snapshot, sheetBlocks } of source.snapshots) {
+      if (snapshot.rev <= storedThrough) continue;
       await target.saveSnapshot(snapshot, sheetBlocks);
       counts.snapshots += 1;
-      counts.blocks += sheetBlocks.filter((block) => !stored.has(block.id)).length;
-      for (const block of sheetBlocks) stored.add(block.id);
+      counts.blocks += sheetBlocks.length;
     }
   }
 

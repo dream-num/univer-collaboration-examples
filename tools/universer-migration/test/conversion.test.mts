@@ -1,14 +1,17 @@
-// Unit tests for the pure conversion rules: changesets, snapshots, file references and block reuse.
+// Unit tests for conversion rules, block ID prefixing, S3 config and incremental idempotency.
 import { UniverType } from "@univerjs/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseBooleanEnv, validateConfig, type MigrationConfig } from "../src/config.js";
-import type { SourceUnitRow } from "../src/model.js";
+import type { SourceUnit, SourceUnitRow } from "../src/model.js";
+import { UnitMigrator } from "../src/pipeline/migrate-unit.js";
 import { createS3Client } from "../src/s3.js";
 import { assertContiguous, toChangesetRecord } from "../src/source/changeset-converter.js";
 import { collectFileIDs } from "../src/source/file-references.js";
 import { buildPdfSnapshot, buildSheetBlock, buildWorkbookSnapshot, orderResources } from "../src/source/snapshot-builder.js";
 import type { ChangesetRow } from "../src/source/universer-database.js";
-import { BlockDeduper } from "../src/target/block-dedupe.js";
+import type { UnitReader } from "../src/source/unit-reader.js";
+import { migratedBlockID, prefixSnapshotBlocks, type TargetStore, type TargetUnitState } from "../src/target/target-store.js";
+import type { ReplayVerifier } from "../src/verify/replay-verifier.js";
 
 const decoder = new TextDecoder();
 
@@ -185,7 +188,7 @@ describe("collectFileIDs", () => {
   });
 });
 
-describe("BlockDeduper", () => {
+describe("prefixSnapshotBlocks", () => {
   const block = (id: string, text: string) => buildSheetBlock(id, 0, 9, new TextEncoder().encode(text));
   const snapshotWith = (rev: number, ids: string[]) => ({
     unitID: "u",
@@ -207,12 +210,108 @@ describe("BlockDeduper", () => {
     board: undefined,
   });
 
-  it("reuses the first ID for identical content and keeps changed blocks", () => {
-    const deduper = new BlockDeduper();
-    deduper.dedupe({ snapshot: snapshotWith(1, ["a1", "a2"]), sheetBlocks: [block("a1", "same"), block("a2", "old")] });
-    const second = deduper.dedupe({ snapshot: snapshotWith(50, ["b1", "b2"]), sheetBlocks: [block("b1", "same"), block("b2", "new")] });
-    expect(second.snapshot.workbook?.blockMeta["s"]?.blocks).toEqual(["a1", "b2"]);
-    expect(second.sheetBlocks.map((b) => b.id)).toEqual(["a1", "b2"]);
+  it("prefixes blockMeta and sheetBlocks with universer without mutating the source", () => {
+    const source = {
+      snapshot: snapshotWith(1, ["2117170344111415313", "2117170344111415314"]),
+      sheetBlocks: [block("2117170344111415313", "a"), block("2117170344111415314", "b")],
+    };
+    const prefixed = prefixSnapshotBlocks(source);
+    expect(migratedBlockID("2117170344111415313")).toBe("universer2117170344111415313");
+    expect(prefixed.snapshot.workbook?.blockMeta["s"]?.blocks).toEqual([
+      "universer2117170344111415313",
+      "universer2117170344111415314",
+    ]);
+    expect(prefixed.sheetBlocks.map((b) => b.id)).toEqual([
+      "universer2117170344111415313",
+      "universer2117170344111415314",
+    ]);
+    expect(source.snapshot.workbook?.blockMeta["s"]?.blocks).toEqual(["2117170344111415313", "2117170344111415314"]);
+  });
+});
+
+describe("UnitMigrator soft-delete idempotency", () => {
+  function makeSource(deletedAtMs: number | null, headRevision = 1): SourceUnit {
+    const row: SourceUnitRow = { ...unit, deletedAtMs };
+    return {
+      unit: row,
+      snapshots: [
+        {
+          snapshot: {
+            unitID: row.unitID,
+            type: UniverType.UNIVER_DOC,
+            rev: 1,
+            workbook: undefined,
+            doc: { unitID: row.unitID, rev: 1, name: row.name, creator: row.creator, resources: [], originalMeta: new Uint8Array() },
+            slide: undefined,
+            board: undefined,
+          },
+          sheetBlocks: [],
+        },
+      ],
+      changesets: [],
+      headRevision,
+      comments: [],
+      files: [],
+      missingFileIDs: [],
+    };
+  }
+
+  function makeMocks(state: TargetUnitState | null) {
+    const target = {
+      getUnitState: vi.fn(async () => state),
+      createUnit: vi.fn(async () => undefined),
+      appendChangesets: vi.fn(async () => undefined),
+      saveSnapshot: vi.fn(async () => undefined),
+      insertComments: vi.fn(async () => 0),
+      registerFiles: vi.fn(async () => 0),
+      setSoftDeleted: vi.fn(async () => undefined),
+    };
+    const verifier = { verify: vi.fn(async () => ({ fromRevision: 1, headRevision: 1 })) };
+    return { target, verifier };
+  }
+
+  it("performs zero writes when a soft-deleted Unit is already up-to-date", async () => {
+    const source = makeSource(1_700_000_000_000);
+    const { target, verifier } = makeMocks({
+      headRevision: 1,
+      deletedStatus: "soft",
+      deletedAtMs: 1_700_000_000_000,
+      snapshotRevision: 1,
+    });
+    const migrator = new UnitMigrator({
+      reader: { read: vi.fn(async () => source) } as unknown as UnitReader,
+      target: target as unknown as TargetStore,
+      verifier: verifier as unknown as ReplayVerifier,
+      defaultCreatorID: "universer-migration",
+    });
+
+    const result = await migrator.migrate(source.unit);
+    expect(result.status).toBe("up-to-date");
+    expect(result.softDeleted).toBe(true);
+    expect(target.setSoftDeleted).not.toHaveBeenCalled();
+    expect(verifier.verify).not.toHaveBeenCalled();
+  });
+
+  it("updates deleted state once and reports resumed when a Unit is restored without new revisions", async () => {
+    const source = makeSource(null);
+    const { target, verifier } = makeMocks({
+      headRevision: 1,
+      deletedStatus: "soft",
+      deletedAtMs: 1_700_000_000_000,
+      snapshotRevision: 1,
+    });
+    const migrator = new UnitMigrator({
+      reader: { read: vi.fn(async () => source) } as unknown as UnitReader,
+      target: target as unknown as TargetStore,
+      verifier: verifier as unknown as ReplayVerifier,
+      defaultCreatorID: "universer-migration",
+    });
+
+    const result = await migrator.migrate(source.unit);
+    expect(result.status).toBe("resumed");
+    expect(result.softDeleted).toBe(false);
+    expect(target.setSoftDeleted).toHaveBeenCalledTimes(1);
+    expect(target.setSoftDeleted).toHaveBeenCalledWith(source.unit.unitID, null);
   });
 });
 
@@ -240,7 +339,6 @@ describe("S3 configuration", () => {
       unitIDs: [],
       concurrency: 4,
       dryRun: false,
-      blockDedupe: true,
       verify: true,
       defaultCreatorID: "universer-migration",
       manifestPath: "manifest.jsonl",
