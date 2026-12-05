@@ -129,8 +129,19 @@ const server = createServer(app);
 transport.attach(server);
 const host = process.env.HOST ?? "127.0.0.1";
 const port = Number(process.env.PORT ?? 3010);
-server.listen(port, host, () =>
+function onListenError(error: NodeJS.ErrnoException) {
+  if (error.code === "EADDRINUSE") {
+    console.error(
+      `Port ${port} on ${host} is already in use. Stop the other process or run with a different PORT (for example, PORT=${port + 1}).`,
+    );
+    process.exit(1);
+  }
+  throw error;
+}
+server.once("error", onListenError);
+server.listen(port, host, () => {
+  server.off("error", onListenError);
   console.info(
     `Permissions is running at http://${host}:${port}/?unit=${UNIT_ID}`,
-  ),
-);
+  );
+});

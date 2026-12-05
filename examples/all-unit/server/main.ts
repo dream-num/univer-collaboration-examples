@@ -151,6 +151,12 @@ try {
   console.info(`All Unit is running at http://${host}:${port}`);
 } catch (error) {
   await dispose();
+  if ((error as NodeJS.ErrnoException | null)?.code === "EADDRINUSE") {
+    console.error(
+      `Port ${port} on ${host} is already in use. Stop the other process or run with a different PORT (for example, PORT=${port + 1}).`,
+    );
+    process.exit(1);
+  }
   throw error;
 }
 

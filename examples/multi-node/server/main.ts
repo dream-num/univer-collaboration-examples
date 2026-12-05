@@ -75,21 +75,43 @@ app.post("/universer-api/authz/-/object/-/batch_allowed", express.json(), (reque
 app.use(express.static("dist/web"));
 const server = createServer(app);
 transport.attach(server);
-server.listen(Number(process.env.PORT ?? 3010), process.env.HOST ?? "127.0.0.1");
+const host = process.env.HOST ?? "127.0.0.1";
+const port = Number(process.env.PORT ?? 3010);
 
 let stopping = false;
 async function shutdown() {
   if (stopping) return;
   stopping = true;
   await transport.dispose();
-  server.closeAllConnections();
-  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  if (server.listening) {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
   // The Endpoint does not dispose the pub/sub adapter or the Redis clients it was given.
   await pubSub.dispose();
   await Promise.all([redis.close(), redisSubscriber.close()]);
   await service.dispose();
   // The Adapter never ends the pool it was given; the application owns it and the catalog queries.
   await pool.end();
+}
+
+try {
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+} catch (error) {
+  await shutdown();
+  if ((error as NodeJS.ErrnoException | null)?.code === "EADDRINUSE") {
+    console.error(
+      `Port ${port} on ${host} is already in use. Stop the other process or run with a different PORT (for example, PORT=${port + 1}).`,
+    );
+    process.exit(1);
+  }
+  throw error;
 }
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => void shutdown().catch(() => {
