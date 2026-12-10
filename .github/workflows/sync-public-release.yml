@@ -46,7 +46,7 @@ jobs:
           node-version: 24
 
       - id: sync
-        uses: dream-num/private-actions/sync-public-sdk@v1
+        uses: dream-num/release-actions/sync-public-sdk@v1
         with:
           version: ${{ github.event.client_payload.version || inputs.version }}
           target-branch: ${{ github.event.client_payload.target_branch || inputs.target_branch || '' }}
@@ -58,7 +58,7 @@ jobs:
 
       - name: Notify on sync failure
         if: failure()
-        uses: dream-num/private-actions/notify-release@v1
+        uses: dream-num/release-actions/notify-release@v1
         with:
           event: public-promote
           status: failure
@@ -75,7 +75,7 @@ jobs:
     runs-on: [spot, io]
     timeout-minutes: 5
     steps:
-      - uses: dream-num/private-actions/notify-release@v1
+      - uses: dream-num/release-actions/notify-release@v1
         with:
           event: public-promote
           status: success
