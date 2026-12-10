@@ -31,7 +31,7 @@ Run
   --unit <id>                   migrate only this unit (repeatable)
   --concurrency <n>             units migrated at the same time (default 4)
   --dry-run                     read and rebuild the source only, write nothing
-  --no-verify                   skip replaying each migrated unit to its head
+  --verify-replay               replay each migrated unit to its head with the SDK runtime
   --default-creator <id>        creator for units without one (default universer-migration)
   --manifest <path>             result file (default universer-migration-manifest.jsonl)
   -h, --help
@@ -54,7 +54,7 @@ async function main(): Promise<number> {
       unit: { type: "string", multiple: true },
       concurrency: { type: "string" },
       "dry-run": { type: "boolean" },
-      "no-verify": { type: "boolean" },
+      "verify-replay": { type: "boolean" },
       "default-creator": { type: "string" },
       manifest: { type: "string" },
       help: { type: "boolean", short: "h" },
@@ -111,7 +111,7 @@ async function main(): Promise<number> {
     unitIDs: values.unit ?? [],
     concurrency: Number(values.concurrency ?? 4),
     dryRun: values["dry-run"] ?? false,
-    verify: !(values["no-verify"] ?? false),
+    verifyReplay: values["verify-replay"] ?? false,
     defaultCreatorID: values["default-creator"] ?? "universer-migration",
     manifestPath: values.manifest ?? "universer-migration-manifest.jsonl",
   };

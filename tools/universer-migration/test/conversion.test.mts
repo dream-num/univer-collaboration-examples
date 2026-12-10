@@ -1,4 +1,5 @@
-// Unit tests for conversion rules, block ID prefixing, S3 config and incremental idempotency.
+// Unit tests for conversion rules, block ID prefixing, S3 config, verification and idempotency.
+import type { IDatabaseAdapter } from "@univerjs-pro/collaboration-service";
 import { UniverType } from "@univerjs/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { parseBooleanEnv, validateConfig, type MigrationConfig } from "../src/config.js";
@@ -11,7 +12,7 @@ import { buildPdfSnapshot, buildSheetBlock, buildWorkbookSnapshot, orderResource
 import type { ChangesetRow } from "../src/source/universer-database.js";
 import type { UnitReader } from "../src/source/unit-reader.js";
 import { migratedBlockID, prefixSnapshotBlocks, type TargetStore, type TargetUnitState } from "../src/target/target-store.js";
-import type { ReplayVerifier } from "../src/verify/replay-verifier.js";
+import { MigrationVerifier } from "../src/verify/verifier.js";
 
 const decoder = new TextDecoder();
 
@@ -229,9 +230,134 @@ describe("prefixSnapshotBlocks", () => {
   });
 });
 
-describe("UnitMigrator soft-delete idempotency", () => {
+describe("MigrationVerifier", () => {
+  const enc = new TextEncoder();
+
+  function makeAdapterMock(overrides: Partial<Record<keyof IDatabaseAdapter, unknown>> = {}): IDatabaseAdapter {
+    const snap1 = {
+      unitID: "u1",
+      type: UniverType.UNIVER_SHEET,
+      rev: 1,
+      workbook: {
+        unitID: "u1",
+        rev: 1,
+        name: "T",
+        creator: "alice",
+        sheetOrder: ["s1"],
+        sheets: {},
+        resources: [],
+        blockMeta: { s1: { sheetID: "s1", blocks: ["universer1"] } },
+        originalMeta: enc.encode("{}"),
+      },
+      doc: undefined,
+      slide: undefined,
+      board: undefined,
+    };
+    const snap50 = {
+      ...snap1,
+      rev: 50,
+      workbook: {
+        ...snap1.workbook,
+        rev: 50,
+        blockMeta: { s1: { sheetID: "s1", blocks: ["universer2"] } },
+      },
+    };
+    return {
+      getUnit: vi.fn(async () => ({ unitID: "u1", type: UniverType.UNIVER_SHEET, headRevision: 51 })),
+      getChangesets: vi.fn(async (_ctx, _id, range: { from: number }) =>
+        Array.from({ length: 51 - range.from }, (_, i) => ({
+          unitID: "u1",
+          type: UniverType.UNIVER_SHEET,
+          baseRev: range.from + i,
+          revision: range.from + 1 + i,
+          userID: "alice",
+          memberID: "",
+          mutations: [],
+          metadata: {},
+        })),
+      ),
+      getSnapshot: vi.fn(async (_ctx, _id, options?: { revision?: number }) => {
+        if (options?.revision === 1) return snap1;
+        if (options?.revision === 50 || options?.revision === undefined) return snap50;
+        return null;
+      }),
+      getSheetBlock: vi.fn(async (_ctx, _id, blockID: string) => ({
+        id: blockID,
+        startRow: 0,
+        endRow: 9,
+        data: enc.encode("{}"),
+      })),
+      ...overrides,
+    } as unknown as IDatabaseAdapter;
+  }
+
+  it("verifies unit, all written changesets, historical snapshots and S3 blocks", async () => {
+    const adapter = makeAdapterMock();
+    const verifier = new MigrationVerifier(adapter, false);
+    await expect(
+      verifier.verifyStorage({
+        unitID: "u1",
+        expectedType: UniverType.UNIVER_SHEET,
+        expectedHead: 51,
+        changesetsFrom: 1,
+        snapshotRevisions: [1, 50],
+      }),
+    ).resolves.toBeUndefined();
+    expect(adapter.getSheetBlock).toHaveBeenCalledWith(expect.anything(), "u1", "universer1");
+    expect(adapter.getSheetBlock).toHaveBeenCalledWith(expect.anything(), "u1", "universer2");
+    await verifier.dispose();
+  });
+
+  it("fails storage verification when a historical block is missing", async () => {
+    const adapter = makeAdapterMock({
+      getSheetBlock: vi.fn(async (_ctx, _id, blockID: string) =>
+        blockID === "universer1" ? null : { id: blockID, startRow: 0, endRow: 9, data: enc.encode("{}") },
+      ),
+    });
+    const verifier = new MigrationVerifier(adapter, false);
+    await expect(
+      verifier.verifyStorage({
+        unitID: "u1",
+        expectedType: UniverType.UNIVER_SHEET,
+        expectedHead: 51,
+        changesetsFrom: 1,
+        snapshotRevisions: [1, 50],
+      }),
+    ).rejects.toThrow(/missing block universer1/);
+    await verifier.dispose();
+  });
+
+  it("fails storage verification when target changesets have a gap", async () => {
+    const adapter = makeAdapterMock({
+      getUnit: vi.fn(async () => ({ unitID: "u1", type: UniverType.UNIVER_SHEET, headRevision: 3 })),
+      getChangesets: vi.fn(async () => [
+        { unitID: "u1", type: UniverType.UNIVER_SHEET, baseRev: 1, revision: 2, userID: "a", memberID: "", mutations: [], metadata: {} },
+        { unitID: "u1", type: UniverType.UNIVER_SHEET, baseRev: 3, revision: 4, userID: "a", memberID: "", mutations: [], metadata: {} },
+      ]),
+    });
+    const verifier = new MigrationVerifier(adapter, false);
+    await expect(
+      verifier.verifyStorage({
+        unitID: "u1",
+        expectedType: UniverType.UNIVER_SHEET,
+        expectedHead: 3,
+        changesetsFrom: 1,
+        snapshotRevisions: [1],
+      }),
+    ).rejects.toThrow(/expected 3/);
+    await verifier.dispose();
+  });
+
+  it("rejects verifyReplay when replay verification is disabled", async () => {
+    const verifier = new MigrationVerifier(makeAdapterMock(), false);
+    await expect(verifier.verifyReplay("u1", 1)).rejects.toThrow(/not enabled/);
+    await verifier.dispose();
+  });
+});
+
+describe("UnitMigrator verification and soft-delete idempotency", () => {
   function makeSource(deletedAtMs: number | null, headRevision = 1): SourceUnit {
-    const row: SourceUnitRow = { ...unit, deletedAtMs };
+    const row: SourceUnitRow = { ...unit, type: UniverType.UNIVER_DOC, deletedAtMs };
     return {
       unit: row,
       snapshots: [
@@ -256,7 +382,7 @@ describe("UnitMigrator soft-delete idempotency", () => {
     };
   }
 
-  function makeMocks(state: TargetUnitState | null) {
+  function makeMocks(state: TargetUnitState | null, replayEnabled = false) {
     const target = {
       getUnitState: vi.fn(async () => state),
       createUnit: vi.fn(async () => undefined),
@@ -265,10 +391,106 @@ describe("UnitMigrator soft-delete idempotency", () => {
       insertComments: vi.fn(async () => 0),
       registerFiles: vi.fn(async () => 0),
       setSoftDeleted: vi.fn(async () => undefined),
+      markReplayVerified: vi.fn(async () => undefined),
     };
-    const verifier = { verify: vi.fn(async () => ({ fromRevision: 1, headRevision: 1 })) };
+    const verifier = {
+      replayEnabled,
+      verifyStorage: vi.fn(async () => undefined),
+      verifyReplay: vi.fn(async () => ({ fromRevision: 1, headRevision: 1 })),
+    };
     return { target, verifier };
   }
+
+  it("runs storage verification by default without replay verification on a new Unit", async () => {
+    const source = makeSource(null);
+    const { target, verifier } = makeMocks(null, false);
+    const migrator = new UnitMigrator({
+      reader: { read: vi.fn(async () => source) } as unknown as UnitReader,
+      target: target as unknown as TargetStore,
+      verifier: verifier as unknown as MigrationVerifier,
+      defaultCreatorID: "universer-migration",
+    });
+
+    const result = await migrator.migrate(source.unit);
+    expect(result.status).toBe("migrated");
+    expect(result.verified).toBeUndefined();
+    expect(verifier.verifyStorage).toHaveBeenCalledTimes(1);
+    expect(verifier.verifyReplay).not.toHaveBeenCalled();
+    expect(target.markReplayVerified).not.toHaveBeenCalled();
+  });
+
+  it("runs replay verification and records verifiedHead when --verify-replay is enabled", async () => {
+    const source = makeSource(null);
+    const { target, verifier } = makeMocks(null, true);
+    const migrator = new UnitMigrator({
+      reader: { read: vi.fn(async () => source) } as unknown as UnitReader,
+      target: target as unknown as TargetStore,
+      verifier: verifier as unknown as MigrationVerifier,
+      defaultCreatorID: "universer-migration",
+    });
+
+    const result = await migrator.migrate(source.unit);
+    expect(result.status).toBe("migrated");
+    expect(result.verified).toBe(true);
+    expect(verifier.verifyStorage).toHaveBeenCalledTimes(1);
+    expect(verifier.verifyReplay).toHaveBeenCalledWith(source.unit.unitID, 1);
+    expect(target.markReplayVerified).toHaveBeenCalledWith(source.unit.unitID, 1);
+  });
+
+  it("backfills replay verification on an already-migrated soft-deleted Unit and restores trash state on failure", async () => {
+    const source = makeSource(1_700_000_000_000);
+    const { target, verifier } = makeMocks(
+      {
+        headRevision: 1,
+        deletedStatus: "soft",
+        deletedAtMs: 1_700_000_000_000,
+        snapshotRevision: 1,
+        verifiedHead: null,
+      },
+      true,
+    );
+    verifier.verifyReplay.mockRejectedValueOnce(new Error("replay boom"));
+    const migrator = new UnitMigrator({
+      reader: { read: vi.fn(async () => source) } as unknown as UnitReader,
+      target: target as unknown as TargetStore,
+      verifier: verifier as unknown as MigrationVerifier,
+      defaultCreatorID: "universer-migration",
+    });
+
+    const result = await migrator.migrate(source.unit);
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("replay boom");
+    expect(target.setSoftDeleted).toHaveBeenNthCalledWith(1, source.unit.unitID, null);
+    expect(target.setSoftDeleted).toHaveBeenNthCalledWith(2, source.unit.unitID, 1_700_000_000_000);
+    expect(target.markReplayVerified).not.toHaveBeenCalled();
+  });
+
+  it("skips replay and writes zero updates when verifiedHead already matches", async () => {
+    const source = makeSource(1_700_000_000_000);
+    const { target, verifier } = makeMocks(
+      {
+        headRevision: 1,
+        deletedStatus: "soft",
+        deletedAtMs: 1_700_000_000_000,
+        snapshotRevision: 1,
+        verifiedHead: 1,
+      },
+      true,
+    );
+    const migrator = new UnitMigrator({
+      reader: { read: vi.fn(async () => source) } as unknown as UnitReader,
+      target: target as unknown as TargetStore,
+      verifier: verifier as unknown as MigrationVerifier,
+      defaultCreatorID: "universer-migration",
+    });
+
+    const result = await migrator.migrate(source.unit);
+    expect(result.status).toBe("up-to-date");
+    expect(result.verified).toBe(true);
+    expect(target.setSoftDeleted).not.toHaveBeenCalled();
+    expect(verifier.verifyStorage).not.toHaveBeenCalled();
+    expect(verifier.verifyReplay).not.toHaveBeenCalled();
+  });
 
   it("performs zero writes when a soft-deleted Unit is already up-to-date", async () => {
     const source = makeSource(1_700_000_000_000);
@@ -277,11 +499,12 @@ describe("UnitMigrator soft-delete idempotency", () => {
       deletedStatus: "soft",
       deletedAtMs: 1_700_000_000_000,
       snapshotRevision: 1,
+      verifiedHead: null,
     });
     const migrator = new UnitMigrator({
       reader: { read: vi.fn(async () => source) } as unknown as UnitReader,
       target: target as unknown as TargetStore,
-      verifier: verifier as unknown as ReplayVerifier,
+      verifier: verifier as unknown as MigrationVerifier,
       defaultCreatorID: "universer-migration",
     });
 
@@ -289,7 +512,8 @@ describe("UnitMigrator soft-delete idempotency", () => {
     expect(result.status).toBe("up-to-date");
     expect(result.softDeleted).toBe(true);
     expect(target.setSoftDeleted).not.toHaveBeenCalled();
-    expect(verifier.verify).not.toHaveBeenCalled();
+    expect(verifier.verifyStorage).not.toHaveBeenCalled();
+    expect(verifier.verifyReplay).not.toHaveBeenCalled();
   });
 
   it("updates deleted state once and reports resumed when a Unit is restored without new revisions", async () => {
@@ -299,11 +523,12 @@ describe("UnitMigrator soft-delete idempotency", () => {
       deletedStatus: "soft",
       deletedAtMs: 1_700_000_000_000,
       snapshotRevision: 1,
+      verifiedHead: null,
     });
     const migrator = new UnitMigrator({
       reader: { read: vi.fn(async () => source) } as unknown as UnitReader,
       target: target as unknown as TargetStore,
-      verifier: verifier as unknown as ReplayVerifier,
+      verifier: verifier as unknown as MigrationVerifier,
       defaultCreatorID: "universer-migration",
     });
 
@@ -339,7 +564,7 @@ describe("S3 configuration", () => {
       unitIDs: [],
       concurrency: 4,
       dryRun: false,
-      verify: true,
+      verifyReplay: false,
       defaultCreatorID: "universer-migration",
       manifestPath: "manifest.jsonl",
     };

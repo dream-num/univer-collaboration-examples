@@ -42,14 +42,16 @@ Collaboration SDK 中提供。本工具面向已经在 Universer 中保存了文
 3. **修改记录**：按顺序写入全部修改记录，保留原始时间。
 4. **快照**：写入其余快照。
 5. **评论与文件**：写入评论，登记文件。
-6. **校验**：从目标端读回文档，用 SDK 运行时回放到 head 修订，确认可以正常加载。
+6. **校验**：通过 SDK Adapter 读回已写入的文档记录、修改记录、快照和 S3 单元格块，确认可读可解码；传入
+   `--verify-replay` 时还会用 SDK 运行时将文档回放到 head 修订。
 7. **回收站**：如果文档在 Universer 回收站中，在目标端同样放入回收站。
 
 每份文档的结果写入结果文件。重复运行是安全的：已经迁移的文档只会补写缺少的修订。
 
 ## 推荐的切换步骤
 
-1. **预迁移**：Universer 照常运行时完整迁移一次。
+1. **预迁移**：Universer 照常运行时完整迁移一次。可在预迁移后对代表性文档（或全库）加 `--verify-replay`
+   做一次运行时回放校验。
 2. **停止写入**：停止 Universer 及协同服务，保留数据库和存储桶。
 3. **增量迁移**：再运行一次，只补写预迁移之后的修改。
 4. **切换**：业务前端改连 Univer Collaboration 服务。两套服务端协议相同，通常只需修改服务地址。
@@ -92,7 +94,7 @@ pnpm migrate --manifest migration.jsonl
 | `--dry-run` | 只读取和检查源数据，不写入目标端 |
 | `--unit <id>` | 只迁移指定文档，可重复 |
 | `--concurrency <n>` | 同时迁移的文档数，默认 4 |
-| `--no-verify` | 跳过回放校验 |
+| `--verify-replay` | 开启 SDK 运行时回放校验（默认执行存储读回校验） |
 | `--default-creator <id>` | 创建者为空时使用的用户 ID，默认 `universer-migration` |
 | `--manifest <path>` | 结果文件路径，默认 `universer-migration-manifest.jsonl` |
 

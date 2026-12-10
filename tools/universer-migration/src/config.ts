@@ -38,8 +38,8 @@ export interface MigrationConfig {
   readonly concurrency: number;
   /** Read, rebuild and check the source without writing the target. */
   readonly dryRun: boolean;
-  /** Replay every migrated Unit to its head with the SDK runtime. */
-  readonly verify: boolean;
+  /** Replay every migrated Unit to its head with the SDK runtime (storage read-back always runs). */
+  readonly verifyReplay: boolean;
   /** Creator recorded when the Universer creator is empty (deployments without authentication). */
   readonly defaultCreatorID: string;
   /** JSON Lines file, one line per Unit. */

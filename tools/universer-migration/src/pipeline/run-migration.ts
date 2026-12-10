@@ -9,7 +9,7 @@ import { createS3Client, UniverserBlobStore } from "../s3.js";
 import { createUniverserPool, UniverserDatabase } from "../source/universer-database.js";
 import { UnitReader } from "../source/unit-reader.js";
 import { TargetStore } from "../target/target-store.js";
-import { ReplayVerifier } from "../verify/replay-verifier.js";
+import { MigrationVerifier } from "../verify/verifier.js";
 import { UnitMigrator } from "./migrate-unit.js";
 
 /** Outcome of a whole run. Per-Unit details are also written to the manifest file. */
@@ -40,7 +40,7 @@ export async function runMigration(config: MigrationConfig, onProgress?: Progres
   const sourceS3 = createS3Client(config.source.s3);
   const targetS3 = config.dryRun ? undefined : createS3Client(config.target.s3);
   let target: TargetStore | undefined;
-  let verifier: ReplayVerifier | undefined;
+  let verifier: MigrationVerifier | undefined;
   const manifest = new ManifestWriter(config.manifestPath);
   try {
     const database = new UniverserDatabase(sourcePool);
@@ -58,7 +58,7 @@ export async function runMigration(config: MigrationConfig, onProgress?: Progres
         ...(config.target.blockPrefix ? { blockPrefix: config.target.blockPrefix } : {}),
         poolSize,
       });
-      if (config.verify) verifier = new ReplayVerifier(target.core);
+      verifier = new MigrationVerifier(target.core, config.verifyReplay);
     }
     const migrator = new UnitMigrator({
       reader: new UnitReader(database, new UniverserBlobStore(sourceS3, config.source.s3.bucket)),

@@ -46,8 +46,9 @@ For each document the tool:
 3. **Writes the changes** in order, keeping their original times.
 4. **Writes the remaining snapshots**.
 5. **Writes comments and registers files**.
-6. **Verifies** by reading the document back from the target and replaying it to its head revision
-   with the SDK runtime.
+6. **Verifies** by reading the written unit, changesets, snapshots and S3 blocks back through the SDK
+   adapter. When `--verify-replay` is passed, it also replays each document to its head revision with
+   the SDK runtime.
 7. **Restores the trash state**: a document in the Universer trash is put in the target trash.
 
 Each document's outcome is written to the result file. Running again is safe: a migrated document only
@@ -55,7 +56,8 @@ receives the revisions it is missing.
 
 ## Recommended cutover
 
-1. **Pre-migrate** everything while Universer keeps running.
+1. **Pre-migrate** everything while Universer keeps running. Optionally run `--verify-replay` on
+   representative documents (or the whole set) to verify runtime replay against the migrated target.
 2. **Stop writes**: stop Universer and its collaboration services, keep the database and bucket.
 3. **Migrate again**: only the changes made after the pre-migration are written.
 4. **Switch** the clients to the Univer Collaboration service. Both servers speak the same protocol, so
@@ -99,7 +101,7 @@ pnpm migrate --manifest migration.jsonl
 | `--dry-run` | Read and check the source only, write nothing |
 | `--unit <id>` | Migrate only this document; repeatable |
 | `--concurrency <n>` | Documents migrated at the same time, default 4 |
-| `--no-verify` | Skip the replay verification |
+| `--verify-replay` | Replay each migrated document to its head with the SDK runtime (storage read-back always runs) |
 | `--default-creator <id>` | User ID recorded when the creator is empty, default `universer-migration` |
 | `--manifest <path>` | Result file, default `universer-migration-manifest.jsonl` |
 
