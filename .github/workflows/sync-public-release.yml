@@ -1,5 +1,5 @@
 name: Sync Public SDK Release
-run-name: Sync Public SDK ${{ github.event.client_payload.version || inputs.version }} -> ${{ github.event.client_payload.target_branch || inputs.target_branch || 'main' }}
+run-name: Sync Public SDK ${{ github.event.client_payload.version || inputs.version || github.event.pull_request.head.ref }}
 
 on:
   repository_dispatch:
@@ -11,89 +11,76 @@ on:
         required: true
         type: string
       target_branch:
-        description: "Target branch to update (default: main; use 1.6.3-next etc. for prerelease branches)"
+        description: "Optional target branch override (leave empty for automatic SemVer routing between main and next)"
         required: false
         type: string
-        default: "main"
+        default: ""
+  pull_request:
+    types: [closed]
+    branches: [main, next]
 
 permissions:
   contents: write
   pull-requests: write
 
 concurrency:
-  group: sync-public-release-${{ github.event.client_payload.target_branch || inputs.target_branch || 'main' }}
+  group: sync-public-release-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
   sync:
+    if: github.event_name != 'pull_request'
     runs-on: [spot, io]
     timeout-minutes: 15
-    env:
-      RELEASE_VERSION: ${{ github.event.client_payload.version || inputs.version }}
-      TARGET_BRANCH: ${{ github.event.client_payload.target_branch || inputs.target_branch || 'main' }}
-      GH_TOKEN: ${{ secrets.GH_TOKEN || github.token }}
-
     steps:
-      - name: Checkout target branch
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TARGET_BRANCH }}
-          token: ${{ env.GH_TOKEN }}
+          token: ${{ secrets.GH_TOKEN || github.token }}
           fetch-depth: 0
 
-      - name: Setup pnpm & Node.js
-        uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v4
         with:
           version: 12
       - uses: actions/setup-node@v4
         with:
           node-version: 24
 
-      - name: Strip temporary Insider .npmrc and refresh public npm lockfile
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Remove any committed .npmrc pointing at insider-npm-registry
-          for f in $(git ls-files -- '*.npmrc' '.npmrc'); do
-            if grep -q 'insider-npm-registry\.univer\.work' "$f"; then
-              git rm -f "$f"
-            fi
-          done
+      - id: sync
+        uses: dream-num/private-actions/sync-public-sdk@v1
+        with:
+          version: ${{ github.event.client_payload.version || inputs.version }}
+          target-branch: ${{ github.event.client_payload.target_branch || inputs.target_branch || '' }}
+          lockfile-layout: workspace
+          version-manifest: examples/quick-start/package.json
+          version-package: "@univerjs-pro/collaboration-service"
+          bump-univer-deps: "true"
+          token: ${{ secrets.GH_TOKEN || github.token }}
 
-          # Refresh lockfile cleanly against public registry.npmjs.org
-          rm -f pnpm-lock.yaml
-          pnpm install --lockfile-only --registry=https://registry.npmjs.org/
+      - name: Notify on sync failure
+        if: failure()
+        uses: dream-num/private-actions/notify-release@v1
+        with:
+          event: public-promote
+          status: failure
+          product: univer-collaboration-examples (auto-sync)
+          version: ${{ github.event.client_payload.version || inputs.version }}
+          summary: "Downstream public npm sync failed; manual check required."
+          wecom-public-webhook-key: ${{ secrets.WECOM_RELEASE_WEBHOOK_KEY }}
 
-          if grep -qE 'insider-npm-registry\.univer\.work|-dev\.' pnpm-lock.yaml; then
-            echo "Found Insider or -dev prerelease entries in regenerated pnpm-lock.yaml" >&2
-            exit 1
-          fi
-
-      - name: Open PR and enable auto-merge if changes exist
-        shell: bash
-        run: |
-          set -euo pipefail
-          if git diff --quiet && git diff --cached --quiet; then
-            echo "Target branch ${TARGET_BRANCH} is already clean on public npm."
-            exit 0
-          fi
-
-          BRANCH="chore/public-npm-${RELEASE_VERSION}"
-          git config user.name "univer-release-bot[bot]"
-          git config user.email "univer-release-bot[bot]@users.noreply.github.com"
-          git checkout -B "$BRANCH"
-          git add -A
-          git commit -m "chore(examples): switch registry to public npm for ${RELEASE_VERSION}"
-          git push --force-with-lease -u origin "$BRANCH"
-
-          EXISTING_PR="$(gh pr list --base "$TARGET_BRANCH" --head "$BRANCH" --state open --json url --jq '.[0].url // ""')"
-          if [[ -n "$EXISTING_PR" ]]; then
-            PR_URL="$EXISTING_PR"
-          else
-            PR_URL="$(gh pr create --base "$TARGET_BRANCH" --head "$BRANCH" \
-              --title "chore(examples): switch registry to public npm for ${RELEASE_VERSION}" \
-              --body "Automated sync triggered after \`${RELEASE_VERSION}\` public npm promotion. Removes temporary Insider \`.npmrc\` and refreshes \`pnpm-lock.yaml\` from public \`registry.npmjs.org\`.")"
-          fi
-
-          echo "PR: $PR_URL"
-          gh pr merge "$PR_URL" --auto --squash --delete-branch || echo "::warning::Auto-merge could not be enabled; merge manually once checks pass."
+  notify-merged:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.head.ref, 'chore/public-npm-')
+    runs-on: [spot, io]
+    timeout-minutes: 5
+    steps:
+      - uses: dream-num/private-actions/notify-release@v1
+        with:
+          event: public-promote
+          status: success
+          product: univer-collaboration-examples (${{ github.event.pull_request.base.ref }})
+          version: ${{ github.event.pull_request.head.ref }}
+          summary: "Public npm example PR auto-merged into ${{ github.event.pull_request.base.ref }}."
+          run-url: ${{ github.event.pull_request.html_url }}
+          wecom-public-webhook-key: ${{ secrets.WECOM_RELEASE_WEBHOOK_KEY }}
