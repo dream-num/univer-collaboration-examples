@@ -34,6 +34,8 @@ export interface TargetUnitState {
   readonly deletedAtMs: number | null;
   /** Highest stored snapshot revision. */
   readonly snapshotRevision: number;
+  /** Head revision previously confirmed by replay verification, if any. */
+  readonly verifiedHead: number | null;
 }
 
 export interface TargetStoreOptions {
@@ -88,6 +90,7 @@ export class TargetStore {
   async getUnitState(unitID: string): Promise<TargetUnitState | null> {
     const { rows } = await this._pool.query(
       `SELECT u.head_revision, u.deleted_status, u.deleted_at_ms,
+              u.metadata->'migratedFrom'->'verifiedHead' AS verified_head,
               (SELECT max(revision) FROM collaboration.snapshots s WHERE s.unit_id = u.unit_id) AS snapshot_revision
        FROM collaboration.units u WHERE u.unit_id = $1`,
       [unitID],
@@ -99,6 +102,7 @@ export class TargetStore {
       deletedStatus: row.deleted_status ?? null,
       deletedAtMs: row.deleted_at_ms === null ? null : Number(row.deleted_at_ms),
       snapshotRevision: Number(row.snapshot_revision ?? 0),
+      verifiedHead: typeof row.verified_head === "number" ? row.verified_head : null,
     };
   }
 
@@ -237,6 +241,26 @@ export class TargetStore {
        SET deleted_status = $2, deleted_at_ms = $3
        WHERE unit_id = $1 AND deleted_status IS DISTINCT FROM 'hard'`,
       [unitID, deletedAtMs === null ? null : "soft", deletedAtMs],
+    );
+  }
+
+  /** Records the head revision confirmed by replay verification in `metadata.migratedFrom.verifiedHead`. */
+  async markReplayVerified(unitID: string, headRevision: number): Promise<void> {
+    await this._pool.query(
+      `UPDATE collaboration.units
+       SET metadata = jsonb_set(
+         jsonb_set(
+           COALESCE(metadata, '{}'::jsonb),
+           '{migratedFrom}',
+           COALESCE(metadata->'migratedFrom', '{}'::jsonb),
+           true
+         ),
+         '{migratedFrom,verifiedHead}',
+         to_jsonb($2::int),
+         true
+       )
+       WHERE unit_id = $1`,
+      [unitID, headRevision],
     );
   }
 

@@ -4,22 +4,23 @@
 //   3. Create     – create the Unit with its revision 1 snapshot.
 //   4. Changesets – append the missing revisions with their original times.
 //   5. Snapshots  – store the remaining snapshots.
-//   6. Comments and files.
-//   7. Verify     – replay newly written Units to their head with the SDK runtime.
-//   8. Deleted state – sync the Universer trash state to the SDK trash.
+//   6. Verify     – always verify written storage through the SDK adapter; optionally replay to head
+//                   when `--verify-replay` is enabled.
+//   7. Deleted state – sync the Universer trash state to the SDK trash.
+//   8. Comments and files.
 // Re-running is safe: every step only writes what the target does not have yet.
 import type { UnitMetadata } from "@univerjs-pro/collaboration-service";
 import type { SourceUnit, SourceUnitRow, UnitResult } from "../model.js";
 import type { UnitReader } from "../source/unit-reader.js";
 import type { TargetStore, TargetUnitState } from "../target/target-store.js";
-import type { ReplayVerifier } from "../verify/replay-verifier.js";
+import type { MigrationVerifier } from "../verify/verifier.js";
 
 export interface UnitMigratorOptions {
   readonly reader: UnitReader;
   /** Absent in a dry run. */
   readonly target?: TargetStore;
-  /** Absent when verification is turned off. */
-  readonly verifier?: ReplayVerifier;
+  /** Absent in a dry run. */
+  readonly verifier?: MigrationVerifier;
   readonly defaultCreatorID: string;
 }
 
@@ -42,7 +43,7 @@ export class UnitMigrator {
     }
     try {
       const source = await this._options.reader.read(unit);
-      const { target } = this._options;
+      const { target, verifier } = this._options;
       if (!target) {
         return { ...base, status: "checked", ...sourceCounts(source), durationMs: Date.now() - startedAt };
       }
@@ -53,21 +54,57 @@ export class UnitMigrator {
         !state ||
         source.headRevision > state.headRevision ||
         source.snapshots.some((snapshot) => snapshot.snapshot.rev > state.snapshotRevision);
+      const replayEnabled = verifier?.replayEnabled ?? false;
+      const needsReplayVerify = replayEnabled && (needsCoreWrite || state?.verifiedHead !== source.headRevision);
       const targetSoftDeleted = state?.deletedStatus === "soft";
       const sourceSoftDeleted = unit.deletedAtMs !== null;
       const softDeletedChanged =
         state !== null && (targetSoftDeleted !== sourceSoftDeleted || state.deletedAtMs !== unit.deletedAtMs);
 
       let verified: boolean | undefined;
-      if (needsCoreWrite) {
-        if (targetSoftDeleted) await target.setSoftDeleted(unit.unitID, null);
-        const head = state ? state.headRevision : await this._create(target, source, metadata, counts);
-        await this._appendChangesets(target, source, head, metadata, counts);
-        await this._saveSnapshots(target, source, state?.snapshotRevision ?? 1, counts);
-        verified = await this._verify(source);
-        if (sourceSoftDeleted) await target.setSoftDeleted(unit.unitID, unit.deletedAtMs);
-      } else if (softDeletedChanged) {
-        await target.setSoftDeleted(unit.unitID, unit.deletedAtMs);
+      if (needsCoreWrite || needsReplayVerify) {
+        let reactivated = false;
+        let completed = false;
+        try {
+          if (targetSoftDeleted) {
+            await target.setSoftDeleted(unit.unitID, null);
+            reactivated = true;
+          }
+          if (needsCoreWrite) {
+            const previousHead = state ? state.headRevision : 1;
+            const head = state ? state.headRevision : await this._create(target, source, metadata, counts);
+            await this._appendChangesets(target, source, head, metadata, counts);
+            const savedSnapshotRevisions = await this._saveSnapshots(target, source, state?.snapshotRevision ?? 1, counts);
+            const verifiedSnapshotRevisions = state ? savedSnapshotRevisions : [1, ...savedSnapshotRevisions];
+            await verifier?.verifyStorage({
+              unitID: unit.unitID,
+              expectedType: unit.type,
+              expectedHead: source.headRevision,
+              changesetsFrom: previousHead,
+              snapshotRevisions: verifiedSnapshotRevisions,
+            });
+          }
+          if (needsReplayVerify && verifier) {
+            await verifier.verifyReplay(unit.unitID, source.headRevision);
+            await target.markReplayVerified(unit.unitID, source.headRevision);
+            verified = true;
+          }
+          if (sourceSoftDeleted) {
+            await target.setSoftDeleted(unit.unitID, unit.deletedAtMs);
+          }
+          completed = true;
+        } finally {
+          if (!completed && reactivated && state) {
+            await target.setSoftDeleted(unit.unitID, state.deletedAtMs).catch(() => undefined);
+          }
+        }
+      } else {
+        if (replayEnabled && state?.verifiedHead === source.headRevision) {
+          verified = true;
+        }
+        if (softDeletedChanged) {
+          await target.setSoftDeleted(unit.unitID, unit.deletedAtMs);
+        }
       }
 
       counts.comments = await target.insertComments(unit.unitID, source.comments);
@@ -135,26 +172,22 @@ export class UnitMigrator {
     counts.changesets = missing.length;
   }
 
-  /** Step 5. */
+  /** Step 5. Returns the snapshot revisions written in this run. */
   private async _saveSnapshots(
     target: TargetStore,
     source: SourceUnit,
     storedThrough: number,
     counts: WriteCounts,
-  ): Promise<void> {
+  ): Promise<number[]> {
+    const saved: number[] = [];
     for (const { snapshot, sheetBlocks } of source.snapshots) {
       if (snapshot.rev <= storedThrough) continue;
       await target.saveSnapshot(snapshot, sheetBlocks);
       counts.snapshots += 1;
       counts.blocks += sheetBlocks.length;
+      saved.push(snapshot.rev);
     }
-  }
-
-  /** Step 7. */
-  private async _verify(source: SourceUnit): Promise<boolean | undefined> {
-    if (!this._options.verifier) return undefined;
-    await this._options.verifier.verify(source.unit.unitID, source.headRevision);
-    return true;
+    return saved;
   }
 }
 
