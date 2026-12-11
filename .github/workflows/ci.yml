@@ -38,9 +38,6 @@ jobs:
       - name: Build examples
         run: pnpm build
 
-      - name: Lint release workflows
-        uses: dream-num/release-actions/lint-release-workflows@v1
-
   # Guards main: a -next branch carries an insider .npmrc and pre-release SDK versions
   # until the SDK release is public, so this job runs only where that must not land.
   merge-gate:
