@@ -31,7 +31,7 @@ concurrency:
 jobs:
   sync:
     if: github.event_name != 'pull_request'
-    runs-on: [spot, io]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -72,14 +72,21 @@ jobs:
       github.event_name == 'pull_request' &&
       github.event.pull_request.merged == true &&
       startsWith(github.event.pull_request.head.ref, 'chore/public-npm-')
-    runs-on: [spot, io]
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - id: parse-version
+        name: Parse released version from PR branch
+        shell: bash
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: echo "version=${HEAD_REF#chore/public-npm-}" >> "$GITHUB_OUTPUT"
+
       - uses: dream-num/release-actions/notify-release@v1
         with:
           event: public-promote
           status: success
           product: univer-collaboration-examples (${{ github.event.pull_request.base.ref }})
-          version: ${{ github.event.pull_request.head.ref }}
+          version: ${{ steps.parse-version.outputs.version }}
           summary: "Public npm example PR auto-merged into ${{ github.event.pull_request.base.ref }}."
           run-url: ${{ github.event.pull_request.html_url }}
