@@ -34,15 +34,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           token: ${{ secrets.GH_TOKEN || github.token }}
           fetch-depth: 0
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 12
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
 
@@ -61,7 +61,7 @@ jobs:
         if: failure()
         uses: dream-num/release-actions/notify-release@v1
         with:
-          event: public-promote
+          event: sdk-sync
           status: failure
           product: univer-collaboration-examples (auto-sync)
           version: ${{ github.event.client_payload.version || inputs.version }}
@@ -84,7 +84,7 @@ jobs:
 
       - uses: dream-num/release-actions/notify-release@v1
         with:
-          event: public-promote
+          event: sdk-sync
           status: success
           product: univer-collaboration-examples (${{ github.event.pull_request.base.ref }})
           version: ${{ steps.parse-version.outputs.version }}
