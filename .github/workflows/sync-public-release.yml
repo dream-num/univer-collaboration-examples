@@ -3,11 +3,11 @@ run-name: Sync Public SDK ${{ github.event.client_payload.version || inputs.vers
 
 on:
   repository_dispatch:
-    types: [sdk-public-promoted]
+    types: [sdk-public-promoted, sdk-candidate-ready]
   workflow_dispatch:
     inputs:
       version:
-        description: "Promoted public SDK SemVer (e.g. 1.7.0-alpha.1 or 1.7.0)"
+        description: "Promoted public or insider candidate SDK SemVer (e.g. 1.7.0-alpha.1 or 1.7.0)"
         required: true
         type: string
       target_branch:
@@ -15,6 +15,12 @@ on:
         required: false
         type: string
         default: ""
+      registry_mode:
+        description: "Registry mode: public (after promotion, auto-merge) | insider (pre-promotion verification PR only)"
+        required: false
+        type: choice
+        default: public
+        options: [public, insider]
   pull_request:
     types: [closed]
     branches: [main, next]
@@ -60,6 +66,7 @@ jobs:
           version-manifest: examples/quick-start/package.json
           version-package: "@univerjs-pro/collaboration-service"
           bump-univer-deps: "true"
+          registry-mode: ${{ github.event.action == 'sdk-candidate-ready' && 'insider' || inputs.registry_mode || 'public' }}
           token: ${{ steps.app-token.outputs.token }}
 
       - name: Notify on sync failure
