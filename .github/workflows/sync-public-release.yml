@@ -44,6 +44,9 @@ jobs:
         uses: dream-num/release-actions/create-github-app-token@v1
         with:
           token-endpoint: ${{ secrets.UNIVER_DEV_WORKER_TOKEN_ENDPOINT }}
+          permissions: |
+            contents: write
+            pull_requests: write
 
       - uses: actions/checkout@v7
         with:
