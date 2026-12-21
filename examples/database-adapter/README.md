@@ -81,7 +81,7 @@ This deletes the SQLite database file of this example. The next start creates a 
 
 ## Packages
 
-The three Adapters are open source under Apache-2.0 in
+The core Adapters are open source under Apache-2.0 in
 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) and are published to npm under the same names and versions
 as the rest of the SDK. Use them as they are, or take the source as the reference for your own.
 
@@ -89,4 +89,5 @@ as the rest of the SDK. Use them as they are, or take the source as the referenc
 | --- | --- |
 | [`@univerjs-pro/collaboration-database-sqlite`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-database-sqlite/README.md) | SQLite Adapter on `libsql`, for a single node. Used here. |
 | [`@univerjs-pro/collaboration-database-postgres`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-database-postgres/README.md) | PostgreSQL Adapter on `node-postgres`, for one or several nodes. |
+| [`@univerjs-pro/collaboration-database-postgres-s3`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-database-postgres-s3/README.md) | PostgreSQL + S3-compatible object storage Adapter that stores Sheet blocks in object storage. |
 | [`@univerjs-pro/collaboration-database-memory`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-database-memory/README.md) | In-process Adapter for tests and temporary services. |

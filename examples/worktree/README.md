@@ -46,3 +46,21 @@ core and Worktree schemas before opening the Adapters. If the Worktree schema ne
 the SDK first backs up the database beside the original file, for example
 `.data/collaboration.sqlite.worktree-v3.backup` for schema v3. Existing Units, drafts and
 Worktree status are preserved.
+
+Every request in this example uses a fixed demo user and does not check permissions.
+`UniverCollabWorktreeService` and `UniverCollabWorktreeEndpoint` have their own middleware chains
+that execute directly when no middleware is registered; for production, register middleware for
+draft access and review transitions by role. See
+[Worktree](https://docs.univer.ai/server/collaboration/extensions/worktree).
+
+## Packages
+
+The Worktree Adapters are open source under Apache-2.0 in [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)
+and are published to npm under the same names and versions as the rest of the SDK. Use them as they
+are, or take the source as the reference for your own.
+
+| Package | Description |
+| --- | --- |
+| [`@univerjs-pro/collaboration-worktree-database-sqlite`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-worktree-database-sqlite/README.md) | SQLite Adapter on `libsql`. Used here. |
+| [`@univerjs-pro/collaboration-worktree-database-postgres`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-worktree-database-postgres/README.md) | PostgreSQL Adapter on `node-postgres`, for one or several nodes. |
+| [`@univerjs-pro/collaboration-worktree-database-memory`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-worktree-database-memory/README.md) | In-process Adapter for tests and temporary services. |

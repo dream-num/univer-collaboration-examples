@@ -77,11 +77,12 @@ pnpm --filter @univerjs/collaboration-example-database-adapter reset
 
 ## 相关的包
 
-三个 Adapter 都在 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) 以 Apache-2.0 开源，发布到 npm 时与 SDK 其余部分
+核心 Adapter 都在 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) 以 Apache-2.0 开源，发布到 npm 时与 SDK 其余部分
 使用相同的包名和版本号。可以直接使用，也可以参考源码实现自己的。
 
 | 包 | 说明 |
 | --- | --- |
 | [`@univerjs-pro/collaboration-database-sqlite`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-database-sqlite/README.zh-CN.md) | 基于 `libsql` 的 SQLite Adapter，单节点。本示例使用。 |
 | [`@univerjs-pro/collaboration-database-postgres`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-database-postgres/README.zh-CN.md) | 基于 `node-postgres` 的 PostgreSQL Adapter，单节点或多节点。 |
+| [`@univerjs-pro/collaboration-database-postgres-s3`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-database-postgres-s3/README.zh-CN.md) | 基于 `node-postgres` 和 S3 兼容对象存储的 Adapter，将 Sheet block 存放在对象存储中。 |
 | [`@univerjs-pro/collaboration-database-memory`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-database-memory/README.zh-CN.md) | 进程内 Adapter，用于测试和临时服务。 |

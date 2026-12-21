@@ -111,9 +111,9 @@ Unit 数据里只保存文件 ID，所以只要 sign-url 路由还能解析这�
 
 ## 权限
 
-本示例所有请求都是同一个用户，没有检查 Unit 权限。File Service 不知道应用的 Unit 权限，通过
-`fileService.use("upload" | "signUrl" | "download", ...)` 以中间件的形式接入，检查用户是否有权访问
-`assign` 指定的 Unit。
+本示例所有请求都是同一个用户，没有检查 Unit 权限。`UniverFileService` 的 middleware 链独立于主协同 Service，
+未注册时默认直接执行；生产接入时通过 `fileService.use("upload" | "signUrl" | "download", ...)` 检查用户是否有权访问
+`assign` 指定的 Unit，详见[文件存储](https://docs.univer.ai/zh-CN/server/collaboration/extensions/file-storage)。
 
 ## 相关的包
 

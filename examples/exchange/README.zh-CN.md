@@ -11,7 +11,7 @@ pnpm example:exchange
 ```
 
 打开 <http://127.0.0.1:3010/?unit=exchange-sheet>。编辑器上方的 **Import** / **Export** 工具栏把 XLS、XLSX、
-CSV、TSV 导入为新的协同 Unit，把当前 confirmed revision 导出为 XLSX 或 CSV。导入完成后浏览器跳转到新 Unit。
+CSV、TSV 导入为新的协同 Unit，把当前版本导出为 XLSX 或 CSV。导入完成后浏览器跳转到新 Unit。
 
 - `server/main.ts`：组装协同、File、Exchange 的 Service 与 Endpoint。
 - `web/main.ts`：配置协同与 exchange 插件，提供工具栏。
@@ -84,8 +84,9 @@ transport.register(new UniverExchangeEndpoint(exchangeService));
 转换在进程内通过 `@univerjs-pro/exchange-node` 完成，它从环境变量 `UNIVER_LICENSE` 和 `UNIVER_LICENSE_KEY`
 读取 License，见[许可证](https://docs.univer.ai/zh-CN/server/import-export/license)。
 
-本示例所有请求都是同一个用户，没有检查 Unit 权限。通过 `exchangeService.use("import" | "export", ...)`
-以中间件的形式接入。
+本示例所有请求都是同一个用户，没有检查 Unit 权限。`UniverExchangeService` 的 middleware 链独立于主协同 Service，
+未注册时默认直接执行；生产接入时通过 `exchangeService.use("import" | "export" | "getTask", ...)` 接入鉴权，
+详见 [Office 导入导出](https://docs.univer.ai/zh-CN/server/collaboration/extensions/exchange)。
 
 ## 相关的包
 
