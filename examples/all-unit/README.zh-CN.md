@@ -59,8 +59,8 @@ Unit 链接带类型，形如 `/?unit=<id>&type=<type>`，可以复制到另一�
 当前编辑器的 `univer` 和 `univerAPI` 挂在 `window` 上，方便在浏览器控制台调试。
 
 所有请求都是固定的 `demo-user`，所有操作都被允许。这只是本地教学配置，不包含登录、成员和权限；
-权限接入见 [`permissions`](../permissions/README.zh-CN.md) 示例，生产环境需在主协同及已启用的各扩展
-Service / Endpoint 上分别注册 middleware，详见
+权限接入见 [`permissions`](../permissions/README.zh-CN.md) 示例，生产环境需在主协同 Service / Endpoint 及已启用的各扩展
+Service 上分别注册 middleware，详见
 [Middleware 与 Event](https://docs.univer.ai/zh-CN/server/collaboration/middleware-and-events)。
 
 Unit、评论、历史和文件在重启后都会保留，删除 `.data` 可以重新开始。`HOST`、`PORT`、`DATABASE_PATH`、

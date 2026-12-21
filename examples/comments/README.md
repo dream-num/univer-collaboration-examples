@@ -23,7 +23,7 @@ the [`file-service`](../file-service/README.md) example for a file service.
 Every request in this example uses a fixed demo user and does not check Unit permissions.
 `UniverCommentService` has its own middleware chain that executes directly when no middleware is
 registered; for production, register
-`commentService.use("listComments" | "addComment" | "replyComment" | "editComment" | "deleteComment" | "setThreadSolved" | "setCommentReaction", ...)`.
+`commentService.use("listComments" | "addComment" | "replyComment" | "editComment" | "deleteComment" | "setThreadSolved", ...)`.
 See [Comments](https://docs.univer.ai/server/collaboration/extensions/comments).
 
 ## Packages
