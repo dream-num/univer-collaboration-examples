@@ -123,10 +123,11 @@ long as the sign-url route can still resolve the ID.
 
 ## Permissions
 
-Every request in this example is the same user and Unit permissions are not checked. The File
-Service does not know the application's Unit permissions; install them as middleware with
-`fileService.use("upload" | "signUrl" | "download", ...)` and check that the user may access the
-Unit named by `assign`.
+Every request in this example is the same user and Unit permissions are not checked.
+`UniverFileService` has its own middleware chain that executes directly when no middleware is
+registered; for production, register `fileService.use("upload" | "signUrl" | "download", ...)` to
+check access to the Unit named by `assign`. See
+[File Storage](https://docs.univer.ai/server/collaboration/extensions/file-storage).
 
 ## Packages
 

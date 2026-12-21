@@ -70,7 +70,9 @@ The current editor's `univer` and `univerAPI` are on `window` for the browser co
 
 Every request is the fixed `demo-user`, and all actions are allowed. This is local teaching
 configuration: login, members, and permissions are left out. See the
-[`permissions`](../permissions/README.md) example for those.
+[`permissions`](../permissions/README.md) example for permission setup, and register middleware
+independently on the core and each enabled extension Service and Endpoint in production (see
+[Middleware and Events](https://docs.univer.ai/server/collaboration/middleware-and-events)).
 
 Units, comments, history, and files survive restarts. Delete `.data` to start again. `HOST`, `PORT`,
 `DATABASE_PATH`, and `FILES_PATH` override server defaults. Exchange tasks are process-local and

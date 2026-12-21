@@ -78,7 +78,7 @@ univer.__getInjector().get(UserManagerService).setCurrentUser({
 authzUrl: `${location.protocol}//${location.host}/universer-api/authz`,
 ```
 
-在 Collaboration Service 上挂三个钩子：
+在 Collaboration Service 和 Endpoint 上注册三个中间件：
 
 ```ts
 service.use("readUnitData", async (context, next) => {
@@ -150,4 +150,4 @@ app.post("/universer-api/authz/-/object/-/batch_allowed", express.json(), (reque
 
 ## 说明
 
-本示例只回答文件级检查，以及工作簿自身的 `batch_allowed`。工作表保护和区域保护叠在这层角色上面，见 [`object-permissions`](../object-permissions/README.zh-CN.md)。
+本示例只回答文件级检查，以及工作簿自身的 `batch_allowed`。工作表保护和区域保护叠在这层角色上面，见 [`object-permissions`](../object-permissions/README.zh-CN.md)。同时启用 History、Comments、File、Exchange 或 Worktree 等扩展模块时，需在各扩展 Service 和 Endpoint 上分别注册对应的 middleware，详见 [Middleware 与 Event](https://docs.univer.ai/zh-CN/server/collaboration/middleware-and-events)。

@@ -67,7 +67,7 @@ export UNIVER_LICENSE_KEY="$(cat licenseKey.txt)"
 
 构建时 `UNIVER_LICENSE` 写入浏览器产物；服务启动时 `UNIVER_LICENSE` 与 `UNIVER_LICENSE_KEY` 一起交给
 `UniverCollabService`。两个都不设置时按免费版运行，单个节点支持 3 个协同编辑连接；`multi-node` 需要支持多个节点的许可证。
-说明见[许可证](https://docs.univer.ai/server/license)。
+说明见[许可证](https://docs.univer.ai/zh-CN/server/license)。
 
 示例只承担教学和可复制装配，不包含文件空间或完整办公套件。`file-service`、`exchange`、
 `all-unit` 把上传文件放在本地磁盘，不代替生产文件服务；[`file-service`](./examples/file-service/README.zh-CN.md)

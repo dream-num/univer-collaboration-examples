@@ -15,6 +15,10 @@ Collaboration Endpoint、History Endpoint 的顺序注册。
 History 索引与 core 数据使用不同 Adapter，本示例让它们共享 `.data/collaboration.sqlite`。两者都会在重启后
 保留，生产环境也需要分别纳入持久化和备份策略。
 
+本示例使用固定演示用户，未校验 Unit 权限。`UniverHistoryService` 的 middleware 链独立于主协同 Service，
+未注册时默认直接执行；生产接入时按需注册 `historyService.use("listRevisions" | "getSnapshot" | "restoreRevision", ...)`，
+详见[版本历史](https://docs.univer.ai/zh-CN/server/collaboration/extensions/history)。
+
 ## 相关的包
 
 History 的 Adapter 在 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) 以 Apache-2.0 开源，发布到 npm 时与 SDK 其余
@@ -23,4 +27,5 @@ History 的 Adapter 在 [univer-collaboration-sdk-community](https://github.com/
 | 包 | 说明 |
 | --- | --- |
 | [`@univerjs-pro/collaboration-history-database-sqlite`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-history-database-sqlite/README.zh-CN.md) | 基于 `libsql` 的 SQLite Adapter。本示例使用。 |
+| [`@univerjs-pro/collaboration-history-database-postgres`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-history-database-postgres/README.zh-CN.md) | 基于 `node-postgres` 的 PostgreSQL Adapter，单节点或多节点。 |
 | [`@univerjs-pro/collaboration-history-database-memory`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-history-database-memory/README.zh-CN.md) | 进程内 Adapter，用于测试和临时服务。 |

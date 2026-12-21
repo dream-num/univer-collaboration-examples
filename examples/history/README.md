@@ -17,6 +17,12 @@ The History index and core data use different Adapters that share `.data/collabo
 this example. Both survive restarts and must be included in production persistence and backup
 policies.
 
+Every request in this example uses a fixed demo user and does not check Unit permissions.
+`UniverHistoryService` has its own middleware chain that executes directly when no middleware is
+registered; for production, register
+`historyService.use("listRevisions" | "getSnapshot" | "restoreRevision", ...)`. See
+[Version History](https://docs.univer.ai/server/collaboration/extensions/history).
+
 ## Packages
 
 The History Adapters are open source under Apache-2.0 in [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)
@@ -26,4 +32,5 @@ are, or take the source as the reference for your own.
 | Package | Description |
 | --- | --- |
 | [`@univerjs-pro/collaboration-history-database-sqlite`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-history-database-sqlite/README.md) | SQLite Adapter on `libsql`. Used here. |
+| [`@univerjs-pro/collaboration-history-database-postgres`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-history-database-postgres/README.md) | PostgreSQL Adapter on `node-postgres`, for one or several nodes. |
 | [`@univerjs-pro/collaboration-history-database-memory`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-history-database-memory/README.md) | In-process Adapter for tests and temporary services. |
