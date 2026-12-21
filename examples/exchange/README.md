@@ -90,7 +90,7 @@ the `UNIVER_LICENSE` and `UNIVER_LICENSE_KEY` environment variables. See
 
 Every request in this example is the same user and Unit permissions are not checked.
 `UniverExchangeService` has its own middleware chain that executes directly when no middleware is
-registered; for production, register `exchangeService.use("import" | "export" | "getTask", ...)`
+registered; for production, register `exchangeService.use("import" | "export", ...)`
 for authorization. See
 [Office Import & Export](https://docs.univer.ai/server/collaboration/extensions/exchange).
 

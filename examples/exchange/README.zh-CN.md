@@ -85,7 +85,7 @@ transport.register(new UniverExchangeEndpoint(exchangeService));
 读取 License，见[许可证](https://docs.univer.ai/zh-CN/server/import-export/license)。
 
 本示例所有请求都是同一个用户，没有检查 Unit 权限。`UniverExchangeService` 的 middleware 链独立于主协同 Service，
-未注册时默认直接执行；生产接入时通过 `exchangeService.use("import" | "export" | "getTask", ...)` 接入鉴权，
+未注册时默认直接执行；生产接入时通过 `exchangeService.use("import" | "export", ...)` 接入鉴权，
 详见 [Office 导入导出](https://docs.univer.ai/zh-CN/server/collaboration/extensions/exchange)。
 
 ## 相关的包

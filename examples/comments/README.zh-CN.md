@@ -19,7 +19,7 @@ Unit room。
 示例。
 
 本示例使用固定演示用户，未校验 Unit 权限。`UniverCommentService` 的 middleware 链独立于主协同 Service，
-未注册时默认直接执行；生产接入时按需注册 `commentService.use("getComments" | "addComment" | "updateComment" | "deleteComment" | "solveComment", ...)`，
+未注册时默认直接执行；生产接入时按需注册 `commentService.use("listComments" | "addComment" | "replyComment" | "editComment" | "deleteComment" | "setThreadSolved" | "setCommentReaction", ...)`，
 详见[批注评论](https://docs.univer.ai/zh-CN/server/collaboration/extensions/comments)。
 
 ## 相关的包
