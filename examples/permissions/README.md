@@ -150,4 +150,4 @@ This step is done when an anonymous call to a collaboration API returns 401, Cas
 
 ## Notes
 
-This example answers file-level checks and `batch_allowed` for the workbook itself. Worksheet and range protection sit on top of this role. See [`object-permissions`](../object-permissions/README.md). When you also enable extensions such as History, Comments, File, Exchange, or Worktree, register middleware on each extension's Service and Endpoint independently; see [Middleware and Events](https://docs.univer.ai/server/collaboration/middleware-and-events).
+This example answers file-level checks and `batch_allowed` for the workbook itself. Worksheet and range protection sit on top of this role. See [`object-permissions`](../object-permissions/README.md). When you also enable extensions such as History, Comments, File, Exchange, or Worktree, register middleware independently on each extension's Service (and on `UniverCollabWorktreeEndpoint` when Worktree is enabled); see [Middleware and Events](https://docs.univer.ai/server/collaboration/middleware-and-events).
