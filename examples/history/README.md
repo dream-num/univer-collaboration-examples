@@ -20,7 +20,7 @@ policies.
 Every request in this example uses a fixed demo user and does not check Unit permissions.
 `UniverHistoryService` has its own middleware chain that executes directly when no middleware is
 registered; for production, register
-`historyService.use("listRevisions" | "getSnapshot" | "restoreRevision", ...)`. See
+`historyService.use("getHistoryList" | "listHistoryCreators" | "getHistoryChangesets", ...)`. See
 [Version History](https://docs.univer.ai/server/collaboration/extensions/history).
 
 ## Packages

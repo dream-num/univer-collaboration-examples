@@ -16,7 +16,7 @@ History 索引与 core 数据使用不同 Adapter，本示例让它们共享 `.d
 保留，生产环境也需要分别纳入持久化和备份策略。
 
 本示例使用固定演示用户，未校验 Unit 权限。`UniverHistoryService` 的 middleware 链独立于主协同 Service，
-未注册时默认直接执行；生产接入时按需注册 `historyService.use("listRevisions" | "getSnapshot" | "restoreRevision", ...)`，
+未注册时默认直接执行；生产接入时按需注册 `historyService.use("getHistoryList" | "listHistoryCreators" | "getHistoryChangesets", ...)`，
 详见[版本历史](https://docs.univer.ai/zh-CN/server/collaboration/extensions/history)。
 
 ## 相关的包
