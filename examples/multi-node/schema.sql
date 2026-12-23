@@ -1,13 +1,13 @@
 -- Initial schema for the multi-node example.
 -- PostgreSQL runs this once when it initializes an empty data directory
--- (mounted at /docker-entrypoint-initdb.d in compose.yaml). The collaboration
--- nodes only verify on startup that the schema is present and at the expected
--- version; they never create tables themselves.
+-- (mounted at /docker-entrypoint-initdb.d in compose.yaml). The services only
+-- verify on startup that the schema is present and at the expected version;
+-- they never create tables themselves.
 -- In production, manage this file with your migration tool instead.
 
--- Collaboration tables. This is the schema that
--- @univerjs-pro/collaboration-database-postgres creates on an empty database;
--- the version row lets the Adapter verify it instead of creating it.
+-- Collaboration tables. Matches the schema verified by
+-- @univerjs-pro/collaboration-database-postgres-s3 (component 'core-s3', version 1),
+-- where Sheet block payloads live in S3 and PostgreSQL keeps metadata and the block ledger.
 CREATE SCHEMA IF NOT EXISTS collaboration;
 CREATE TABLE IF NOT EXISTS collaboration.schema_versions (
   component TEXT PRIMARY KEY,
@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS collaboration.snapshots (
   unit_id TEXT NOT NULL REFERENCES collaboration.units(unit_id) ON DELETE CASCADE,
   revision INTEGER NOT NULL CHECK (revision >= 1),
   payload BYTEA NOT NULL,
+  block_ids TEXT[] NOT NULL DEFAULT '{}',
   PRIMARY KEY (unit_id, revision)
 );
 CREATE TABLE IF NOT EXISTS collaboration.changesets (
@@ -43,13 +44,16 @@ CREATE TABLE IF NOT EXISTS collaboration.changesets (
   UNIQUE (unit_id, sid, req_id)
 );
 CREATE TABLE IF NOT EXISTS collaboration.sheet_blocks (
-  unit_id TEXT NOT NULL REFERENCES collaboration.units(unit_id) ON DELETE CASCADE,
+  unit_id TEXT NOT NULL REFERENCES collaboration.units(unit_id),
   block_id TEXT NOT NULL,
-  payload BYTEA NOT NULL,
+  unreferenced_at_ms BIGINT,
   PRIMARY KEY (unit_id, block_id)
 );
+CREATE INDEX IF NOT EXISTS sheet_blocks_unreferenced
+  ON collaboration.sheet_blocks (unreferenced_at_ms)
+  WHERE unreferenced_at_ms IS NOT NULL;
 INSERT INTO collaboration.schema_versions (component, version)
-VALUES ('core', 2)
+VALUES ('core-s3', 1)
 ON CONFLICT (component) DO NOTHING;
 
 -- File metadata table. Matches the schema verified by

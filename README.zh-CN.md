@@ -30,7 +30,7 @@
 | [`file-service`](./examples/file-service/README.zh-CN.md) | 接入 File Service 与 File Endpoint：图片与附件上传到服务端，Unit 数据只记录文件 ID |
 | [`exchange`](./examples/exchange/README.zh-CN.md) | 基于 `exchange-node` 的 Sheet 服务端导入导出 |
 | [`all-unit`](./examples/all-unit/README.zh-CN.md) | 在一个应用里组合六种 Unit、文件、导入导出、嵌入附件、评论、历史和打印 |
-| [`multi-node`](./examples/multi-node/README.zh-CN.md) | 两个协同节点经 Redis 跨节点投递、Nginx 按 unitID 一致性哈希、PostgreSQL + S3 共享文件存储与分离式 Exchange Worker；需要多节点许可证 |
+| [`multi-node`](./examples/multi-node/README.zh-CN.md) | 协同节点、独立导入导出节点与独立 Exchange Worker 三层多节点部署，基于 Redis、RabbitMQ、Nginx、PostgreSQL 与 S3；需要多节点许可证 |
 
 ## 运行示例
 

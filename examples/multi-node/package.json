@@ -7,10 +7,11 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "vite build && vite build --ssr server/main.ts --outDir dist/server && vite build --ssr server/worker.ts --outDir dist/server --emptyOutDir=false && tsc --noEmit",
+    "build": "vite build && vite build --ssr server/collab-node/index.ts --outDir dist/server/collab-node && vite build --ssr server/exchange-node/index.ts --outDir dist/server/exchange-node && vite build --ssr server/exchange-worker/index.ts --outDir dist/server/exchange-worker && tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "start": "node dist/server/main.js",
-    "start:worker": "node dist/server/worker.js"
+    "start:collab": "node dist/server/collab-node/index.js",
+    "start:exchange": "node dist/server/exchange-node/index.js",
+    "start:worker": "node dist/server/exchange-worker/index.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1161.0",
@@ -18,7 +19,7 @@
     "@univerjs-pro/collaboration-client": "1.7.0",
     "@univerjs-pro/collaboration-client-ui": "1.7.0",
     "@univerjs-pro/collaboration-cluster-redis": "1.7.0",
-    "@univerjs-pro/collaboration-database-postgres": "1.7.0",
+    "@univerjs-pro/collaboration-database-postgres-s3": "1.7.0",
     "@univerjs-pro/collaboration-endpoint": "1.7.0",
     "@univerjs-pro/collaboration-exchange-endpoint": "1.7.0",
     "@univerjs-pro/collaboration-exchange-service": "1.7.0",
@@ -42,6 +43,7 @@
     "@univerjs/protocol": "1.7.0",
     "@univerjs/sheets-drawing": "1.7.0",
     "@univerjs/sheets-drawing-ui": "1.7.0",
+    "amqplib": "^2.4.4",
     "express": "^5.1.0",
     "pg": "8.23.0",
     "react": "^19.3.0",

@@ -32,7 +32,7 @@ collaboration path, then choose another example for the capability you want to e
 | [`file-service`](./examples/file-service/README.md) | File Service and File Endpoint for images and attachments; Unit data records only the file ID |
 | [`exchange`](./examples/exchange/README.md) | Server-side Sheet import/export with `exchange-node` |
 | [`all-unit`](./examples/all-unit/README.md) | Six Unit types with files, import/export, embedded attachments, comments, history, and print in one application |
-| [`multi-node`](./examples/multi-node/README.md) | Two collaboration nodes with Redis cross-node delivery, Nginx consistent hashing by unitID, PostgreSQL + S3 shared file storage, and decoupled Exchange Workers; needs a multi-node License |
+| [`multi-node`](./examples/multi-node/README.md) | Three-tier multi-node deployment with collaboration nodes, stateless import/export nodes, and independent Exchange Workers over Redis, RabbitMQ, Nginx, PostgreSQL, and S3; needs a multi-node License |
 
 ## Run the examples
 
