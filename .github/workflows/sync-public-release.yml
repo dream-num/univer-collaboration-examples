@@ -1,0 +1,105 @@
+name: Sync Public SDK Release
+run-name: Sync Public SDK ${{ github.event.client_payload.version || inputs.version || github.event.pull_request.head.ref }}
+
+on:
+  repository_dispatch:
+    types: [sdk-public-promoted, sdk-candidate-ready]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Promoted public or insider candidate SDK SemVer (e.g. 1.7.0-alpha.1 or 1.7.0)"
+        required: true
+        type: string
+      target_branch:
+        description: "Optional target branch override (leave empty for automatic SemVer routing between main and next)"
+        required: false
+        type: string
+        default: ""
+      registry_mode:
+        description: "Registry mode: public (after promotion, auto-merge) | insider (pre-promotion verification PR only)"
+        required: false
+        type: choice
+        default: public
+        options: [public, insider]
+  pull_request:
+    types: [closed]
+    branches: [main, next]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: sync-public-release-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - id: app-token
+        name: Mint short-lived GitHub App token (OIDC)
+        uses: dream-num/release-actions/create-github-app-token@v1
+        with:
+          token-endpoint: ${{ secrets.UNIVER_DEV_WORKER_TOKEN_ENDPOINT }}
+          permissions: |
+            contents: write
+            pull_requests: write
+
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - id: sync
+        uses: dream-num/release-actions/sync-public-sdk@v1
+        with:
+          version: ${{ github.event.client_payload.version || inputs.version }}
+          target-branch: ${{ github.event.client_payload.target_branch || inputs.target_branch || '' }}
+          lockfile-layout: workspace
+          version-manifest: examples/quick-start/package.json
+          version-package: "@univerjs-pro/collaboration-service"
+          bump-univer-deps: "true"
+          registry-mode: ${{ github.event.action == 'sdk-candidate-ready' && 'insider' || inputs.registry_mode || 'public' }}
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Notify on sync failure
+        if: failure()
+        uses: dream-num/release-actions/notify-release@v1
+        with:
+          event: sdk-sync
+          status: failure
+          product: univer-collaboration-examples (auto-sync)
+          version: ${{ github.event.client_payload.version || inputs.version }}
+          summary: "Downstream public npm sync failed; manual check required."
+
+  notify-merged:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.head.ref, 'chore/public-npm-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - id: parse-version
+        name: Parse released version from PR branch
+        shell: bash
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: echo "version=${HEAD_REF#chore/public-npm-}" >> "$GITHUB_OUTPUT"
+
+      - uses: dream-num/release-actions/notify-release@v1
+        with:
+          event: sdk-sync
+          status: success
+          product: univer-collaboration-examples (${{ github.event.pull_request.base.ref }})
+          version: ${{ steps.parse-version.outputs.version }}
+          summary: "Public npm example PR auto-merged into ${{ github.event.pull_request.base.ref }}."
+          run-url: ${{ github.event.pull_request.html_url }}

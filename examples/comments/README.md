@@ -20,6 +20,12 @@ restarts.
 Inserted images are embedded in the Sheet as base64 because this example has no file service; see
 the [`file-service`](../file-service/README.md) example for a file service.
 
+Every request in this example uses a fixed demo user and does not check Unit permissions.
+`UniverCommentService` has its own middleware chain that executes directly when no middleware is
+registered; for production, register
+`commentService.use("listComments" | "addComment" | "replyComment" | "editComment" | "deleteComment" | "setThreadSolved", ...)`.
+See [Comments](https://docs.univer.ai/server/collaboration/extensions/comments).
+
 ## Packages
 
 The Comment Adapters are open source under Apache-2.0 in [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community)
@@ -29,4 +35,5 @@ are, or take the source as the reference for your own.
 | Package | Description |
 | --- | --- |
 | [`@univerjs-pro/collaboration-comment-database-sqlite`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-comment-database-sqlite/README.md) | SQLite Adapter on `libsql`. Used here. |
+| [`@univerjs-pro/collaboration-comment-database-postgres`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-comment-database-postgres/README.md) | PostgreSQL Adapter on `node-postgres`, for one or several nodes. |
 | [`@univerjs-pro/collaboration-comment-database-memory`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-comment-database-memory/README.md) | In-process Adapter for tests and temporary services. |

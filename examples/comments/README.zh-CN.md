@@ -18,6 +18,10 @@ Unit room。
 示例没有文件服务，插入的图片以 base64 内嵌在 Sheet 中；文件服务见 [`file-service`](../file-service/README.zh-CN.md)
 示例。
 
+本示例使用固定演示用户，未校验 Unit 权限。`UniverCommentService` 的 middleware 链独立于主协同 Service，
+未注册时默认直接执行；生产接入时需注册 `commentService.use("listComments" | "addComment" | "replyComment" | "editComment" | "deleteComment" | "setThreadSolved", ...)`，
+详见[批注评论](https://docs.univer.ai/zh-CN/server/collaboration/extensions/comments)。
+
 ## 相关的包
 
 Comment 的 Adapter 在 [univer-collaboration-sdk-community](https://github.com/dream-num/univer-collaboration-sdk-community) 以 Apache-2.0 开源，发布到 npm 时与 SDK 其余
@@ -26,4 +30,5 @@ Comment 的 Adapter 在 [univer-collaboration-sdk-community](https://github.com/
 | 包 | 说明 |
 | --- | --- |
 | [`@univerjs-pro/collaboration-comment-database-sqlite`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-comment-database-sqlite/README.zh-CN.md) | 基于 `libsql` 的 SQLite Adapter。本示例使用。 |
+| [`@univerjs-pro/collaboration-comment-database-postgres`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-comment-database-postgres/README.zh-CN.md) | 基于 `node-postgres` 的 PostgreSQL Adapter，单节点或多节点。 |
 | [`@univerjs-pro/collaboration-comment-database-memory`](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-comment-database-memory/README.zh-CN.md) | 进程内 Adapter，用于测试和临时服务。 |

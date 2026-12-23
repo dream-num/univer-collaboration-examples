@@ -12,8 +12,8 @@ pnpm example:exchange
 ```
 
 Open <http://127.0.0.1:3010/?unit=exchange-sheet>. The **Import** / **Export** toolbar above the
-editor imports XLS, XLSX, CSV, or TSV as a new collaborative Unit and exports the current confirmed
-revision as XLSX or CSV. After an import the browser navigates to the new Unit.
+editor imports XLS, XLSX, CSV, or TSV as a new collaborative Unit and exports the current revision
+as XLSX or CSV. After an import the browser navigates to the new Unit.
 
 - `server/main.ts` assembles the collaboration, File, and Exchange Services and Endpoints.
 - `web/main.ts` configures the collaboration and exchange plugins and provides the toolbar.
@@ -88,8 +88,11 @@ Conversion runs in the process through `@univerjs-pro/exchange-node`, which read
 the `UNIVER_LICENSE` and `UNIVER_LICENSE_KEY` environment variables. See
 [License](https://docs.univer.ai/server/import-export/license).
 
-Every request in this example is the same user and Unit permissions are not checked. Install them as
-middleware with `exchangeService.use("import" | "export", ...)`.
+Every request in this example is the same user and Unit permissions are not checked.
+`UniverExchangeService` has its own middleware chain that executes directly when no middleware is
+registered; for production, register `exchangeService.use("import" | "export", ...)`
+for authorization. See
+[Office Import & Export](https://docs.univer.ai/server/collaboration/extensions/exchange).
 
 ## Packages
 

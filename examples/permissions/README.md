@@ -78,7 +78,7 @@ Point the collaboration plugin at your permission HTTP API:
 authzUrl: `${location.protocol}//${location.host}/universer-api/authz`,
 ```
 
-Register three hooks on the Collaboration Service:
+Register three middleware hooks on the Collaboration Service and Endpoint:
 
 ```ts
 service.use("readUnitData", async (context, next) => {
@@ -150,4 +150,4 @@ This step is done when an anonymous call to a collaboration API returns 401, Cas
 
 ## Notes
 
-This example answers file-level checks and `batch_allowed` for the workbook itself. Worksheet and range protection sit on top of this role. See [`object-permissions`](../object-permissions/README.md).
+This example answers file-level checks and `batch_allowed` for the workbook itself. Worksheet and range protection sit on top of this role. See [`object-permissions`](../object-permissions/README.md). When you also enable extensions such as History, Comments, File, Exchange, or Worktree, register middleware independently on each extension's Service (and on `UniverCollabWorktreeEndpoint` when Worktree is enabled); see [Middleware and Events](https://docs.univer.ai/server/collaboration/middleware-and-events).
