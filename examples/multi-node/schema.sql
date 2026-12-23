@@ -51,3 +51,43 @@ CREATE TABLE IF NOT EXISTS collaboration.sheet_blocks (
 INSERT INTO collaboration.schema_versions (component, version)
 VALUES ('core', 2)
 ON CONFLICT (component) DO NOTHING;
+
+-- File metadata table. Matches the schema verified by
+-- @univerjs-pro/collaboration-file-database-postgres (component 'file', version 1).
+CREATE TABLE IF NOT EXISTS collaboration.files (
+  file_id TEXT COLLATE "C" PRIMARY KEY,
+  name TEXT NOT NULL,
+  size BIGINT NOT NULL,
+  content_type TEXT NOT NULL,
+  source INTEGER NOT NULL,
+  assign TEXT NOT NULL,
+  blob_key TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS files_source_created
+  ON collaboration.files(source, created_at, file_id);
+CREATE INDEX IF NOT EXISTS files_source_assign_created
+  ON collaboration.files(source, assign, created_at, file_id);
+CREATE INDEX IF NOT EXISTS files_blob_key
+  ON collaboration.files(blob_key);
+INSERT INTO collaboration.schema_versions (component, version)
+VALUES ('file', 1)
+ON CONFLICT (component) DO NOTHING;
+
+-- Application-owned Exchange task table backing PostgresExchangeTaskStore (`IExchangeTaskStore`).
+CREATE TABLE IF NOT EXISTS collaboration.exchange_tasks (
+  task_id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('import', 'export')),
+  user_id TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'done', 'failed')),
+  created_at_ms BIGINT NOT NULL,
+  updated_at_ms BIGINT NOT NULL,
+  lease_owner TEXT,
+  lease_expires_at_ms BIGINT,
+  result JSONB,
+  error JSONB,
+  expires_at_ms BIGINT
+);
+CREATE INDEX IF NOT EXISTS exchange_tasks_expires_at
+  ON collaboration.exchange_tasks(expires_at_ms)
+  WHERE expires_at_ms IS NOT NULL;

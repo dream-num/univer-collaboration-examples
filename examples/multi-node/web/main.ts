@@ -1,5 +1,14 @@
 import type { UnitSummary } from "../shared/units";
-import { LocaleType, LogLevel } from "@univerjs/core";
+import { IImageIoService, LocaleType, LogLevel } from "@univerjs/core";
+import { UniverDocsDrawingPlugin } from "@univerjs/docs-drawing";
+import { UniverDrawingPlugin } from "@univerjs/drawing";
+import { UniverDrawingUIPlugin } from "@univerjs/drawing-ui";
+import { UniverSheetsCorePreset } from "@univerjs/preset-sheets-core";
+import UniverPresetSheetsCoreEnUS from "@univerjs/preset-sheets-core/locales/en-US";
+import UniverPresetSheetsDrawingEnUS from "@univerjs/preset-sheets-drawing/locales/en-US";
+import { createUniver, defaultTheme, mergeLocales } from "@univerjs/presets";
+import { UniverSheetsDrawingPlugin } from "@univerjs/sheets-drawing";
+import { UniverSheetsDrawingUIPlugin } from "@univerjs/sheets-drawing-ui";
 import { UniverCollaborationPlugin } from "@univerjs-pro/collaboration";
 import { UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
 import CollaborationClientEnUS from "@univerjs-pro/collaboration-client/locale/en-US";
@@ -8,13 +17,15 @@ import {
   UniverCollaborationClientUIPlugin,
 } from "@univerjs-pro/collaboration-client-ui";
 import CollaborationClientUIEnUS from "@univerjs-pro/collaboration-client-ui/locale/en-US";
+import { ExchangeFormat, UniverExchangeClientPlugin } from "@univerjs-pro/exchange-client";
 import { UniverLicensePlugin } from "@univerjs-pro/license";
-import { UniverSheetsCorePreset } from "@univerjs/preset-sheets-core";
-import UniverPresetSheetsCoreEnUS from "@univerjs/preset-sheets-core/locales/en-US";
-import { createUniver, defaultTheme, mergeLocales } from "@univerjs/presets";
+import { UniverSheetsExchangeClientPlugin } from "@univerjs-pro/sheets-exchange-client";
 import "@univerjs-pro/collaboration-client/facade";
+import "@univerjs-pro/exchange-client/facade";
+import "@univerjs-pro/sheets-exchange-client/facade";
 import "./styles.css";
 import "@univerjs/preset-sheets-core/lib/index.css";
+import "@univerjs/preset-sheets-drawing/lib/index.css";
 import "@univerjs-pro/collaboration-client-ui/lib/index.css";
 
 const status = document.querySelector<HTMLElement>("#status")!;
@@ -24,10 +35,12 @@ const unitID = new URLSearchParams(location.search).get("unit");
 const nameInput = document.querySelector<HTMLInputElement>("#file-name")!;
 const createButton = document.querySelector<HTMLButtonElement>("#new-file")!;
 const refreshButton = document.querySelector<HTMLButtonElement>("#refresh-files")!;
+const exchangeActions = document.querySelector<HTMLElement>("#exchange-actions")!;
+const importInput = document.querySelector<HTMLInputElement>("#exchange-import")!;
 
-function fileURL(unitID: string) {
+function fileURL(id: string) {
   // Reload the page when switching documents to reconnect using the new routing key.
-  return `/?unit=${encodeURIComponent(unitID)}`;
+  return `/?unit=${encodeURIComponent(id)}`;
 }
 
 async function listFiles(): Promise<UnitSummary[]> {
@@ -71,15 +84,20 @@ async function refreshFiles() {
       empty.textContent = "No files yet";
       picker.append(empty);
     }
-    status.textContent = "";
+    setStatus("");
     return files;
   } finally {
     refreshButton.disabled = false;
   }
 }
 
+function setStatus(message: string, isError = false) {
+  status.textContent = message;
+  status.dataset.kind = isError ? "error" : "info";
+}
+
 function showError(error: unknown) {
-  status.textContent = error instanceof Error ? error.message : String(error);
+  setStatus(error instanceof Error ? error.message : String(error), true);
 }
 
 async function main() {
@@ -124,6 +142,7 @@ async function main() {
     locales: {
       [LocaleType.EN_US]: mergeLocales(
         UniverPresetSheetsCoreEnUS,
+        UniverPresetSheetsDrawingEnUS,
         CollaborationClientEnUS,
         CollaborationClientUIEnUS,
       ),
@@ -133,6 +152,11 @@ async function main() {
     collaboration: true,
     presets: [UniverSheetsCorePreset({ container: "app" })],
     plugins: [
+      [UniverDrawingPlugin, { override: [[IImageIoService, null]] }],
+      UniverDrawingUIPlugin,
+      UniverDocsDrawingPlugin,
+      UniverSheetsDrawingPlugin,
+      UniverSheetsDrawingUIPlugin,
       [
         UniverLicensePlugin,
         { license: import.meta.env.UNIVER_LICENSE || undefined },
@@ -151,14 +175,65 @@ async function main() {
           // Tickets live in Redis and can be redeemed on any node, so only the WebSocket carries the unit.
           collabWebSocketUrl: `${wsProtocol}://${location.host}/universer-api/comb/connect?${routingQuery}`,
           wsSessionTicketUrl: `${baseURL}/user/session-ticket`,
+          uploadFileServerUrl: `${baseURL}/stream/file/upload`,
+          signUrlServerUrl: `${baseURL}/file/{fileID}/sign-url`,
+          downloadEndpointUrl: `${location.protocol}//${location.host}/`,
         },
       ],
       UniverCollaborationClientUIPlugin,
+      [
+        UniverExchangeClientPlugin,
+        {
+          uploadFileServerUrl: `${baseURL}/stream/file/upload`,
+          getTaskServerUrl: `${baseURL}/exchange/task/{taskID}`,
+          signUrlServerUrl: `${baseURL}/file/{fileID}/sign-url`,
+          importServerUrl: `${baseURL}/exchange/{type}/import`,
+          exportServerUrl: `${baseURL}/exchange/{type}/export`,
+          downloadEndpointUrl: `${location.protocol}//${location.host}/`,
+        },
+      ],
+      [
+        UniverSheetsExchangeClientPlugin,
+        { minSheetRowCount: 100, minSheetColumnCount: 26 },
+      ],
     ],
   });
 
   const workbook = await univerAPI.getCollaboration().loadSheetAsync(unitID);
   if (!workbook) throw new Error("Document could not be loaded");
+
+  exchangeActions.hidden = false;
+
+  importInput.addEventListener("change", async () => {
+    const file = importInput.files?.[0];
+    if (!file) return;
+    setStatus(`Importing ${file.name}…`);
+    try {
+      const importedUnitID = await univerAPI.importSheetToUnitIdAsync(file);
+      if (!importedUnitID) throw new Error("Import did not produce a collaborative Unit.");
+      location.assign(fileURL(importedUnitID));
+    } catch (error) {
+      showError(error);
+      importInput.value = "";
+    }
+  });
+
+  for (const button of exchangeActions.querySelectorAll<HTMLButtonElement>("[data-format]")) {
+    button.addEventListener("click", async () => {
+      const format = button.dataset.format as ExchangeFormat;
+      setStatus(`Exporting ${format.toUpperCase()}…`);
+      try {
+        await univerAPI.getCollaboration().flush(unitID);
+        const sheetId = univerAPI.getActiveWorkbook()?.getActiveSheet().getSheetId();
+        const exported = await univerAPI.exportSheetByUnitIdAsync(unitID, format, sheetId);
+        if (!exported) throw new Error("Export did not produce a file.");
+        univerAPI.downloadFile(exported, unitID, format);
+        setStatus(`Exported the current revision as ${format.toUpperCase()}.`);
+      } catch (error) {
+        showError(error);
+      }
+    });
+  }
 }
 
 void main().catch(showError);

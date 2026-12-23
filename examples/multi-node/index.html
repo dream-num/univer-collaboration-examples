@@ -22,8 +22,16 @@
       </aside>
       <main id="workspace">
         <header id="toolbar">
-          <div><h1 id="document-title">Your workspace</h1><p>Open the same file in another tab to collaborate.</p></div>
-          <span id="document-node" class="node-badge" hidden></span>
+          <div><h1 id="document-title">Your workspace</h1><p>Open the same file in another tab to collaborate, or import/export via Exchange Workers.</p></div>
+          <div id="toolbar-actions">
+            <div id="exchange-actions" hidden>
+              <label class="exchange-button" for="exchange-import">Import</label>
+              <input id="exchange-import" type="file" accept=".xlsx,.xls,.csv,.tsv" hidden />
+              <button class="exchange-button" data-format="xlsx" type="button">Export XLSX</button>
+              <button class="exchange-button" data-format="csv" type="button">Export CSV</button>
+            </div>
+            <span id="document-node" class="node-badge" hidden></span>
+          </div>
         </header>
         <div id="status" role="status" aria-live="polite"></div>
         <div id="empty-state">

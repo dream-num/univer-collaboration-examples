@@ -9,14 +9,22 @@ x-app: &app
       UNIVER_LICENSE: ${UNIVER_LICENSE:-}
   init: true
 
-x-runtime: &runtime
-  HOST: 0.0.0.0
-  PORT: "3010"
+x-shared-env: &shared-env
   DATABASE_URL: postgres://univer:univer@postgres:5432/collaboration
   REDIS_URL: redis://redis:6379
-  # The License must cover both nodes; see README.
+  S3_ENDPOINT: http://s3:9000
+  S3_REGION: us-east-1
+  S3_BUCKET: univer-files
+  S3_ACCESS_KEY_ID: univer
+  S3_SECRET_ACCESS_KEY: univer-secret
+  # The License must cover both collaboration nodes; see README.
   UNIVER_LICENSE: ${UNIVER_LICENSE:-}
   UNIVER_LICENSE_KEY: ${UNIVER_LICENSE_KEY:-}
+
+x-node-env: &node-env
+  <<: *shared-env
+  HOST: 0.0.0.0
+  PORT: "3010"
 
 x-health: &health
   test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3010/healthz').then(r => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1))"]
@@ -25,8 +33,8 @@ x-health: &health
   retries: 20
 
 services:
-  # Shared persistent storage for both nodes: collaboration tables, including Unit metadata.
-  # schema.sql runs once when the data directory is first initialized; the nodes never run DDL.
+  # Shared persistent storage: collaboration tables, file metadata, and Exchange tasks.
+  # schema.sql runs once when the data directory is first initialized; nodes never run DDL.
   postgres:
     image: postgres:17.6-alpine
     environment:
@@ -34,16 +42,15 @@ services:
       POSTGRES_PASSWORD: univer
       POSTGRES_DB: collaboration
     volumes:
-      - collaboration-data-v1:/var/lib/postgresql/data
+      - collaboration-data-v2:/var/lib/postgresql/data
       - ./schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
     healthcheck:
-      # Check over TCP: during initialization only a temporary socket-only server is up.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U univer -d collaboration"]
       interval: 3s
       timeout: 3s
       retries: 20
 
-  # Shared real-time delivery and session tickets for both nodes.
+  # Shared real-time delivery, session tickets, and Exchange job queue.
   redis:
     image: redis:7.4.11
     healthcheck:
@@ -52,29 +59,76 @@ services:
       timeout: 3s
       retries: 20
 
+  # S3-compatible object storage (RustFS) shared by collaboration nodes and Exchange Workers.
+  s3:
+    image: rustfs/rustfs:1.1.0
+    environment:
+      RUSTFS_ACCESS_KEY: univer
+      RUSTFS_SECRET_KEY: univer-secret
+    volumes:
+      - s3-data-v1:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/health >/dev/null || nc -z 127.0.0.1 9000"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
   node-a:
     <<: *app
     environment:
-      <<: *runtime
+      <<: *node-env
       NODE_ID: node-a
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+      s3:
+        condition: service_healthy
     healthcheck: *health
 
   node-b:
     <<: *app
     environment:
-      <<: *runtime
+      <<: *node-env
       NODE_ID: node-b
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+      s3:
+        condition: service_healthy
     healthcheck: *health
+
+  # Independent Exchange Worker processes consuming the Redis job queue (concurrency = 1 each).
+  worker-1:
+    <<: *app
+    command: ["node", "dist/server/worker.js"]
+    environment:
+      <<: *shared-env
+      WORKER_ID: worker-1
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+
+  worker-2:
+    <<: *app
+    command: ["node", "dist/server/worker.js"]
+    environment:
+      <<: *shared-env
+      WORKER_ID: worker-2
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
 
   nginx:
     image: nginx:1.30.4-alpine
@@ -89,4 +143,5 @@ services:
         condition: service_healthy
 
 volumes:
-  collaboration-data-v1:
+  collaboration-data-v2:
+  s3-data-v1:
