@@ -9,6 +9,7 @@
   "scripts": {
     "build": "vite build && vite build --ssr server/collab-node/index.ts --outDir dist/server/collab-node && vite build --ssr server/exchange-node/index.ts --outDir dist/server/exchange-node && vite build --ssr server/exchange-worker/index.ts --outDir dist/server/exchange-worker && tsc --noEmit",
     "typecheck": "tsc --noEmit",
+    "start": "node dist/server/collab-node/index.js",
     "start:collab": "node dist/server/collab-node/index.js",
     "start:exchange": "node dist/server/exchange-node/index.js",
     "start:worker": "node dist/server/exchange-worker/index.js"

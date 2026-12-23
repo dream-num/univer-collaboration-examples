@@ -51,7 +51,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const database = await PostgresDatabaseAdapter.create({ pool });
 ```
 
-[`multi-node`](../multi-node/README.zh-CN.md) 示例用它运行两个节点。
+[`multi-node`](../multi-node/README.zh-CN.md) 示例则在此基础上使用 `@univerjs-pro/collaboration-database-postgres-s3`（`PostgresS3DatabaseAdapter`）将 Sheet block 存入 S3 对象存储。
 
 ## 实现自己的 Adapter
 

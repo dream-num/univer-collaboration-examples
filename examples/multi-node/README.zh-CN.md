@@ -21,8 +21,8 @@ docker compose -f examples/multi-node/compose.yaml up --build --force-recreate
 打开 <http://127.0.0.1:3010/>：
 
 1. 点击 **New Sheet** 创建文档，侧栏显示它分配到的协同节点（`node-a` 或 `node-b`）。
-2. 复制完整 URL 到另一个标签页，编辑同一份 Sheet 验证跨节点实时同步。
-3. 在工具栏点击 **Import** 上传 `.xlsx` / `.csv`，再点击 **Export XLSX / CSV**，验证独立导入导出节点与 Worker 异步转换。
+2. 复制完整 URL 到另一个标签页，编辑同一份 Sheet 验证实时同步；再新建几份文档可观察不同文档分配到 `node-a` 与 `node-b`。
+3. 在工具栏点击 **Import** 上传 `.xlsx` / `.csv`，再点击 **Export XLSX** 或 **Export CSV**，验证独立导入导出节点与 Worker 异步转换。
 
 可选打开 RabbitMQ 管理台 <http://127.0.0.1:15672/>（`univer` / `univer`）查看 `univer.exchange.jobs` 与死信队列 `univer.exchange.jobs.dlq`。默认端口可通过 `GATEWAY_PORT` 和 `RABBITMQ_UI_PORT` 覆盖。
 
@@ -92,12 +92,12 @@ flowchart LR
 ### 2. 存储与队列要点
 
 - **PostgreSQL + S3**：协同节点与 Worker 使用 `@univerjs-pro/collaboration-database-postgres-s3` 将 Sheet block 存入 S3（`collaboration/blocks/`）；File Service 将图片与导出产物存入 S3（`files/`）。[`schema.sql`](./schema.sql) 在 PostgreSQL 首次初始化时执行一次，生产环境请用迁移工具管理。
-- **任务存储与队列**：[`exchange-store.ts`](./server/shared/exchange-store.ts) 实现 `IExchangeTaskStore` 6 方法原子 CAS；[`exchange-queue.ts`](./server/shared/exchange-queue.ts) 使用 RabbitMQ 持久化队列、Publisher Confirms、`prefetch = 1`、手动确认与死信队列（DLQ），并在 `SIGTERM` 时排空在途任务后关闭通道。
+- **任务存储与队列**：[`exchange-store.ts`](./server/shared/exchange-store.ts) 实现 `IExchangeTaskStore` 的 6 个方法（含原子 CAS 状态流转）；[`exchange-queue.ts`](./server/shared/exchange-queue.ts) 使用 RabbitMQ 持久化队列、Publisher Confirms、`prefetch = 1`、手动确认与死信队列（DLQ），配合 [`exchange-worker/index.ts`](./server/exchange-worker/index.ts) 在 `SIGTERM` 时排空在途任务后关闭通道。
 - **中间件替换**：生产环境可将 RustFS 替换为 AWS S3 / OSS / R2，将 RabbitMQ 替换为集群 Quorum Queue、云托管队列（如 AWS SQS）或独立持久化 Redis + BullMQ。
 
 ### 3. 许可证
 
-所有协同节点与 Exchange Worker 读取同一份许可证（`UNIVER_LICENSE` 和 `UNIVER_LICENSE_KEY`）：
+所有协同节点与 Exchange Worker 读取同一份许可证（`UNIVER_LICENSE` 和 `UNIVER_LICENSE_KEY`）；构建镜像时 `UNIVER_LICENSE` 同时写入浏览器产物：
 
 - **协同节点**：许可证须覆盖运行中的协同节点数（本例为 2）；单节点许可证配合 `pubSub` 启动时会以 `LICENSE_POLICY_INVALID` 停止。
 - **Exchange Worker**：使用同一份许可证供 `@univerjs-pro/exchange-node` 校验导出授权。

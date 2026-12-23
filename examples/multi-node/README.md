@@ -21,8 +21,8 @@ Alternatively, run `pnpm example:multi-node`.
 Open <http://127.0.0.1:3010/>:
 
 1. Click **New Sheet** to create a document; the sidebar shows its assigned collaboration node (`node-a` or `node-b`).
-2. Copy the full URL into another tab and edit the same Sheet to verify cross-node real-time sync.
-3. Click **Import** in the toolbar to upload an `.xlsx` / `.csv` file, then **Export XLSX / CSV** to verify decoupled intake and Worker conversion.
+2. Copy the full URL into another tab and edit the same Sheet to verify real-time sync; create additional documents to see them distributed across `node-a` and `node-b`.
+3. Click **Import** in the toolbar to upload an `.xlsx` / `.csv` file, then **Export XLSX** or **Export CSV** to verify decoupled intake and Worker conversion.
 
 Optionally open the RabbitMQ Management UI at <http://127.0.0.1:15672/> (`univer` / `univer`) to inspect `univer.exchange.jobs` and `univer.exchange.jobs.dlq`. Override default ports with `GATEWAY_PORT` and `RABBITMQ_UI_PORT`.
 
@@ -92,12 +92,12 @@ flowchart LR
 ### 2. Storage and queue notes
 
 - **PostgreSQL + S3**: collaboration nodes and Workers use `@univerjs-pro/collaboration-database-postgres-s3` to offload Sheet blocks to S3 (`collaboration/blocks/`); File Service stores images and exports under `files/`. [`schema.sql`](./schema.sql) runs once on initial PostgreSQL startup; manage schema migrations separately in production.
-- **Task store and queue**: [`exchange-store.ts`](./server/shared/exchange-store.ts) implements the 6 atomic CAS methods of `IExchangeTaskStore`; [`exchange-queue.ts`](./server/shared/exchange-queue.ts) uses durable RabbitMQ queues, Publisher Confirms, `prefetch = 1`, manual acks, a dead-letter queue (DLQ), and graceful `SIGTERM` draining.
+- **Task store and queue**: [`exchange-store.ts`](./server/shared/exchange-store.ts) implements the 6 methods of `IExchangeTaskStore` (with atomic CAS state transitions); [`exchange-queue.ts`](./server/shared/exchange-queue.ts) uses durable RabbitMQ queues, Publisher Confirms, `prefetch = 1`, manual acks, and a dead-letter queue (DLQ), paired with [`exchange-worker/index.ts`](./server/exchange-worker/index.ts) for graceful `SIGTERM` draining.
 - **Production swaps**: replace RustFS with AWS S3, OSS, or R2, and replace single-node RabbitMQ with Quorum Queues, a managed queue (such as AWS SQS), or BullMQ on a dedicated persistent Redis instance.
 
 ### 3. License
 
-Collaboration nodes and Exchange Workers read the same License (`UNIVER_LICENSE` and `UNIVER_LICENSE_KEY`):
+Collaboration nodes and Exchange Workers read the same License (`UNIVER_LICENSE` and `UNIVER_LICENSE_KEY`); the image build also passes `UNIVER_LICENSE` into the browser bundle:
 
 - **Collaboration nodes**: the License must cover running collaboration nodes (two in this example); starting with `pubSub` under a single-node License fails with `LICENSE_POLICY_INVALID`.
 - **Exchange Workers**: use the same License for `@univerjs-pro/exchange-node` export authorization.

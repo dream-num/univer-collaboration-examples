@@ -25,6 +25,34 @@ async function assertExchangeTopology(channel: Channel): Promise<void> {
   });
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Validates the decoded JSON job envelope before handing it to `ExchangeJobRunner`,
+ * ensuring malformed payloads (such as `null`, `{}`, or invalid `kind`) route cleanly to the DLQ.
+ */
+function parseExchangeJob(content: Buffer): ExchangeJob | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content.toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed)) return null;
+  if (typeof parsed.taskID !== "string" || parsed.taskID.length === 0) return null;
+  if (parsed.kind !== "import" && parsed.kind !== "export") return null;
+  if (!isRecord(parsed.context)) return null;
+  if (typeof parsed.type !== "number") return null;
+  if (typeof parsed.format !== "string" || parsed.format.length === 0) return null;
+  if (!isRecord(parsed.source) || typeof parsed.source.kind !== "string") return null;
+  if (parsed.kind === "import" && (typeof parsed.outputType !== "number" || typeof parsed.fileName !== "string")) {
+    return null;
+  }
+  return parsed as unknown as ExchangeJob;
+}
+
 /**
  * Production-grade RabbitMQ dispatcher using Publisher Confirms and persistent messages.
  * Ensures the broker has persisted the job before `dispatch()` resolves so failed
@@ -102,11 +130,9 @@ export async function startRabbitMqExchangeJobConsumer(
   let inFlight: Promise<void> = Promise.resolve();
 
   const handleMessage = async (msg: ConsumeMessage): Promise<void> => {
-    let job: ExchangeJob;
-    try {
-      job = JSON.parse(msg.content.toString("utf8")) as ExchangeJob;
-    } catch (error) {
-      console.error(`[${workerID}] invalid job JSON, routing to DLQ:`, error);
+    const job = parseExchangeJob(msg.content);
+    if (!job) {
+      console.error(`[${workerID}] invalid ExchangeJob payload (messageId=${msg.properties.messageId ?? "-"}), routing to DLQ`);
       channel.nack(msg, false, false);
       return;
     }
@@ -126,7 +152,9 @@ export async function startRabbitMqExchangeJobConsumer(
     EXCHANGE_JOB_QUEUE,
     (msg) => {
       if (!msg) return;
-      inFlight = handleMessage(msg);
+      inFlight = handleMessage(msg).catch((error) => {
+        console.error(`[${workerID}] unexpected consumer handler error:`, error);
+      });
     },
     { noAck: false },
   );
