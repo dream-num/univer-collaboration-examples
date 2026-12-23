@@ -20,7 +20,8 @@ revision as XLSX or CSV. After an import the browser navigates to the new Unit.
 
 Units, file metadata, and file contents live in `.data` and survive a restart;
 `pnpm --filter @univerjs/collaboration-example-exchange reset` deletes it. Tasks live in the process
-and are gone after a restart.
+and are gone after a restart (for multi-node shared task storage and decoupled Exchange Workers,
+see [`multi-node`](../multi-node/README.md) and the Exchange Service README).
 
 ## How it works
 
@@ -34,7 +35,7 @@ go through the File Service.
 
 The uploaded source file is deleted when its task ends. The File Service removes export results when they expire.
 
-When an XLSX workbook contains embedded images or attachments, the Exchange Service stores them as files of the new Unit on import and reads them back by reference on XLSX export. To connect your own file storage, see the [import and export example in the Exchange Service README](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-exchange-service/README.md#the-core-of-an-import-and-an-export).
+When an XLSX workbook contains embedded images or attachments, the Exchange Service stores them as files of the new Unit on import and reads them back by reference on XLSX export. To connect your own file storage, see the [import and export example in the Exchange Service README](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-exchange-service/README.md#how-conversion-works-under-the-hood).
 
 ## Client configuration
 

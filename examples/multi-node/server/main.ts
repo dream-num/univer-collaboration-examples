@@ -1,31 +1,32 @@
 import { createServer } from "node:http";
 import express from "express";
-import { Pool } from "pg";
 import { createClient } from "redis";
 import { RedisPubSubAdapter, RedisSessionTicketStore } from "@univerjs-pro/collaboration-cluster-redis";
 import { PostgresDatabaseAdapter } from "@univerjs-pro/collaboration-database-postgres";
 import { UniverCollabEndpoint } from "@univerjs-pro/collaboration-endpoint";
+import { UniverExchangeEndpoint } from "@univerjs-pro/collaboration-exchange-endpoint";
+import { UniverExchangeService } from "@univerjs-pro/collaboration-exchange-service";
+import { UniverFileEndpoint } from "@univerjs-pro/collaboration-file-endpoint";
 import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node";
 import { ErrorCode } from "@univerjs/protocol";
+import { RedisExchangeJobDispatcher } from "./exchange-queue.js";
+import { createSharedStorage } from "./storage.js";
 import { UnitRepository } from "./unit-repository.js";
 import { createUnitRouter } from "./unit-routes.js";
 import { UnitService } from "./unit-service.js";
 
 const USER_ID = "demo-user";
 const NODE_ID = process.env.NODE_ID ?? "node-a";
-const databaseURL = process.env.DATABASE_URL ?? "postgres://univer:univer@127.0.0.1:5432/collaboration";
 const redisURL = process.env.REDIS_URL ?? "redis://127.0.0.1:6379";
 
-// Both nodes share one PostgreSQL database through the PostgreSQL Adapter.
-// schema.sql provisions the tables; the Adapter only verifies the schema version on startup.
-const pool = new Pool({ connectionString: databaseURL });
-pool.on("error", (error) => console.error(`[${NODE_ID}] postgres idle connection error: ${error.message}`));
-await requireDatabaseSchema();
-const database = await PostgresDatabaseAdapter.create({ pool });
+// All nodes share one PostgreSQL database (collaboration, files, exchange_tasks) and S3 bucket.
+// schema.sql provisions the tables; the adapters only verify schema versions on startup.
+const storage = await createSharedStorage(NODE_ID);
+const database = await PostgresDatabaseAdapter.create({ pool: storage.pool });
 const service = new UniverCollabService({ dbAdapter: database });
 
-// Share real-time delivery and session tickets through Redis so any node can serve any request.
+// Share real-time delivery, session tickets, and the Exchange job queue through Redis.
 const redis = createClient({ url: redisURL });
 const redisSubscriber = redis.duplicate();
 for (const client of [redis, redisSubscriber]) {
@@ -34,6 +35,23 @@ for (const client of [redis, redisSubscriber]) {
 await Promise.all([redis.connect(), redisSubscriber.connect()]);
 const pubSub = new RedisPubSubAdapter({ pubClient: redis, subClient: redisSubscriber });
 const ticketStore = new RedisSessionTicketStore({ client: redis });
+
+// Decoupled Exchange Service: validates, authorizes, records `pending` tasks in PostgreSQL,
+// and dispatches pure JSON jobs to Redis for standalone Exchange Worker processes.
+const exchangeDispatcher = new RedisExchangeJobDispatcher(redis);
+const exchangeService = new UniverExchangeService({
+  fileService: storage.fileService,
+  taskStore: storage.taskStore,
+  dispatcher: exchangeDispatcher,
+});
+// Propagate the imported filename as plain JSON `customData` so Exchange Workers name the new Unit.
+exchangeService.use("import", async (context, next) => {
+  const file = await storage.fileService.getFile(context.request.fileID, context);
+  if (file) {
+    context.customData.importName = file.name.replace(/\.[^.]+$/, "").trim() || file.name;
+  }
+  await next();
+});
 
 const endpoint = new UniverCollabEndpoint(service, { pubSub, ticketStore });
 // Log each change of this node's status against the License's node limit.
@@ -51,11 +69,14 @@ transport.use(async (context, next) => {
   });
   await next();
 });
+// Dependencies first: Transport disposes Endpoints in reverse order, closing Exchange before File.
 transport.register(endpoint);
+transport.register(new UniverFileEndpoint(storage.fileService));
+transport.register(new UniverExchangeEndpoint(exchangeService));
 
 const app = express();
 app.get("/healthz", (_request, response) => response.json({ node: NODE_ID }));
-const units = new UnitService(service, new UnitRepository(pool));
+const units = new UnitService(service, new UnitRepository(storage.pool));
 app.use("/api/units", createUnitRouter(units, USER_ID, NODE_ID));
 // Use the collaboration hash rule so the UI can display the document's assigned node.
 app.get("/api/node", (_request, response) => response.json({ node: NODE_ID }));
@@ -84,24 +105,16 @@ async function shutdown() {
   await transport.dispose();
   server.closeAllConnections();
   await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  await exchangeService.dispose({ timeoutMs: 30_000 });
   // The Endpoint does not dispose the pub/sub adapter or the Redis clients it was given.
   await pubSub.dispose();
   await Promise.all([redis.close(), redisSubscriber.close()]);
   await service.dispose();
-  // The Adapter never ends the pool it was given; the application owns it and the catalog queries.
-  await pool.end();
+  // Disposes fileService, fileDatabase, s3Client, and the shared PostgreSQL pool.
+  await storage.dispose();
 }
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => void shutdown().catch(() => {
     process.exitCode = 1;
   }));
-}
-
-/** Fails fast when schema.sql has not been applied, instead of surfacing "relation does not exist" on the first request. */
-async function requireDatabaseSchema() {
-  const { rows } = await pool.query<{ exists: string | null }>("SELECT to_regclass('collaboration.units') AS exists");
-  if (!rows[0]?.exists) {
-    await pool.end();
-    throw new Error("Database schema is missing. Apply examples/multi-node/schema.sql first.");
-  }
 }
