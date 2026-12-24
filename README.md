@@ -79,7 +79,7 @@ explains the routes the Univer client calls and what to change for production.
 
 `quick-start` uses the Memory Adapter to keep setup minimal. The other single-node examples store
 collaboration data in their own `.data/collaboration.sqlite` file so state survives server restarts.
-`multi-node` requires Docker Compose and builds inside its containers. Its three service tiers share PostgreSQL, S3, Redis, and RabbitMQ, with persistent data stored in Docker volumes.
+`multi-node` requires Docker Compose and builds inside its containers. Its three service tiers share PostgreSQL and S3 alongside Redis and RabbitMQ, with persistent data stored in Docker volumes.
 
 Fixed users, demo authorization, and local secrets are for teaching only and are not production
 configuration. Before integrating in production, read

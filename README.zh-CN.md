@@ -74,7 +74,7 @@ export UNIVER_LICENSE_KEY="$(cat licenseKey.txt)"
 说明 Univer 客户端调用的路由和生产环境要改什么。
 
 `quick-start` 为保持最短装配刻意保留 Memory Adapter。其余单节点示例把协同数据写入各自的 `.data/collaboration.sqlite`，服务重启后仍会保留。
-`multi-node` 需要 Docker Compose，在容器内构建，三层服务共用 PostgreSQL、S3、Redis 与 RabbitMQ，持久化数据保存在 Docker volume 中。
+`multi-node` 需要 Docker Compose，在容器内构建，三层服务共用 PostgreSQL 与 S3，并配合 Redis 与 RabbitMQ 运行，持久化数据保存在 Docker volume 中。
 
 固定用户、演示授权和本地密钥仅用于教学，不是生产配置。生产接入前请阅读
 [身份与权限](https://docs.univer.ai/zh-CN/server/collaboration/identity-and-authorization)、

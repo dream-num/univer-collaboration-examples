@@ -29,11 +29,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function isValidImportSource(source: Record<string, unknown>): boolean {
+  if (source.kind === "upload") return isNonEmptyString(source.fileID);
+  if (source.kind === "attachment") return isNonEmptyString(source.fileID) && isNonEmptyString(source.unitID);
+  return false;
+}
+
+function isValidExportSource(source: Record<string, unknown>): boolean {
+  if (source.kind === "unit") return isNonEmptyString(source.unitID);
+  if (source.kind === "json") return isNonEmptyString(source.jsonID);
+  return false;
+}
+
 /**
  * Validates the decoded JSON job envelope before handing it to `ExchangeJobRunner`,
- * ensuring malformed payloads (such as `null`, `{}`, or invalid `kind`) route cleanly to the DLQ.
+ * ensuring malformed payloads (such as `null`, `{}`, missing `context.userID`, or
+ * invalid `source` combinations) route cleanly to the DLQ.
  */
-function parseExchangeJob(content: Buffer): ExchangeJob | null {
+export function parseExchangeJob(content: Buffer): ExchangeJob | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(content.toString("utf8"));
@@ -41,16 +58,26 @@ function parseExchangeJob(content: Buffer): ExchangeJob | null {
     return null;
   }
   if (!isRecord(parsed)) return null;
-  if (typeof parsed.taskID !== "string" || parsed.taskID.length === 0) return null;
-  if (parsed.kind !== "import" && parsed.kind !== "export") return null;
-  if (!isRecord(parsed.context)) return null;
+  if (!isNonEmptyString(parsed.taskID)) return null;
+  if (!isRecord(parsed.context) || !isNonEmptyString(parsed.context.userID)) return null;
+  if (parsed.context.customData !== undefined && !isRecord(parsed.context.customData)) return null;
   if (typeof parsed.type !== "number") return null;
-  if (typeof parsed.format !== "string" || parsed.format.length === 0) return null;
-  if (!isRecord(parsed.source) || typeof parsed.source.kind !== "string") return null;
-  if (parsed.kind === "import" && (typeof parsed.outputType !== "number" || typeof parsed.fileName !== "string")) {
-    return null;
+  if (!isNonEmptyString(parsed.format)) return null;
+  if (!isRecord(parsed.source)) return null;
+
+  if (parsed.kind === "import") {
+    if (parsed.outputType !== 1 && parsed.outputType !== 2) return null;
+    if (typeof parsed.fileName !== "string") return null;
+    if (!isValidImportSource(parsed.source)) return null;
+    return parsed as unknown as ExchangeJob;
   }
-  return parsed as unknown as ExchangeJob;
+
+  if (parsed.kind === "export") {
+    if (!isValidExportSource(parsed.source)) return null;
+    return parsed as unknown as ExchangeJob;
+  }
+
+  return null;
 }
 
 /**
