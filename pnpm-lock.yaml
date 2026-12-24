@@ -4,7 +4,7 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-packageExtensionsChecksum: sha256-kjmt0V+132ctmAAEGnIrcAddFz+iCYNWz24zyxQ7Idc=
+packageExtensionsChecksum: sha256-CV4kxwvHTmM5Y853VKdKCMFWhkHA3W6uIOie5ddjKAA=
 
 importers:
 
@@ -6913,6 +6913,7 @@ snapshots:
       '@univerjs/engine-formula': 1.7.0(react@19.3.1)(rxjs@7.8.2)
       '@univerjs/engine-render': 1.7.0(react@19.3.1)(rxjs@7.8.2)
       '@univerjs/network': 1.7.0(react@19.3.1)(rxjs@7.8.2)
+      '@univerjs/presets': 1.7.0(react@19.3.1)(rxjs@7.8.2)
       '@univerjs/rpc': 1.7.0(react@19.3.1)(rxjs@7.8.2)
       '@univerjs/sheets': 1.7.0(react@19.3.1)(rxjs@7.8.2)
       '@univerjs/sheets-formula': 1.7.0(react@19.3.1)(rxjs@7.8.2)
