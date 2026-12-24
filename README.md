@@ -32,7 +32,7 @@ collaboration path, then choose another example for the capability you want to e
 | [`file-service`](./examples/file-service/README.md) | File Service and File Endpoint for images and attachments; Unit data records only the file ID |
 | [`exchange`](./examples/exchange/README.md) | Server-side Sheet import/export with `exchange-node` |
 | [`all-unit`](./examples/all-unit/README.md) | Six Unit types with files, import/export, embedded attachments, comments, history, and print in one application |
-| [`multi-node`](./examples/multi-node/README.md) | File creation and listing across two collaboration nodes with Redis cross-node delivery and Nginx consistent hashing by unitID; needs a multi-node License |
+| [`multi-node`](./examples/multi-node/README.md) | Three-tier multi-node deployment with collaboration nodes, stateless import/export nodes, and independent Exchange Workers over Redis, RabbitMQ, Nginx, PostgreSQL, and S3; needs a multi-node License |
 
 ## Run the examples
 
@@ -79,8 +79,7 @@ explains the routes the Univer client calls and what to change for production.
 
 `quick-start` uses the Memory Adapter to keep setup minimal. The other single-node examples store
 collaboration data in their own `.data/collaboration.sqlite` file so state survives server restarts.
-`multi-node` requires Docker Compose and builds inside its containers. Both nodes share one PostgreSQL
-database whose data lives in a Docker volume.
+`multi-node` requires Docker Compose and builds inside its containers. Its three service tiers share PostgreSQL and S3 alongside Redis and RabbitMQ, with persistent data stored in Docker volumes.
 
 Fixed users, demo authorization, and local secrets are for teaching only and are not production
 configuration. Before integrating in production, read

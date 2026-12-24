@@ -57,18 +57,36 @@ html, body {
 .connection-dot { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: #8a95a5; }
 #workspace { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 #toolbar { min-height: 76px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; border-bottom: 1px solid #e9edf2; }
-#toolbar > div { min-width: 0; }
+#toolbar > div:first-child { min-width: 0; }
+#toolbar-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+#exchange-actions { display: flex; align-items: center; gap: 8px; }
+.exchange-button {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid #d7dde7;
+  border-radius: 6px;
+  background: #fff;
+  color: #354157;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.exchange-button:hover { border-color: #315ce7; color: #315ce7; }
 #document-title { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; letter-spacing: -.3px; }
 #toolbar p { margin: 5px 0 0; color: #8a95a5; font-size: 12px; }
 #document-node { padding: 5px 8px; font-size: 11px; }
 #status:empty { display: none; }
-#status { padding: 10px 24px; background: #fff3f1; color: #b3493f; font-size: 13px; }
+#status { padding: 10px 24px; background: #eef3ff; color: #2e53c3; font-size: 13px; }
+#status[data-kind="error"] { background: #fff3f1; color: #b3493f; }
 #empty-state { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; background: #fdfefe; }
 .sheet-icon { width: 64px; height: 64px; display: grid; place-items: center; margin-bottom: 20px; border: 1px solid #e6ebf5; border-radius: 16px; background: #f3f6fd; color: #6986d8; font-size: 38px; }
 #empty-state h2 { margin: 0; color: #354157; font-size: 20px; font-weight: 500; letter-spacing: -.4px; }
 #empty-state p { margin: 10px 0 0; color: #8a95a5; font-size: 13px; line-height: 1.6; }
 #app { flex: 1; min-height: 0; position: relative; }
-#app[hidden], #empty-state[hidden], #document-node[hidden] { display: none; }
+#app[hidden], #empty-state[hidden], #document-node[hidden], #exchange-actions[hidden] { display: none; }
 @media (max-width: 700px) {
   #sidebar { width: 200px; padding: 14px 8px; }
   #toolbar { padding: 14px 16px; }

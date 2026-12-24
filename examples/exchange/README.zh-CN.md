@@ -17,7 +17,7 @@ CSV、TSV 导入为新的协同 Unit，把当前版本导出为 XLSX 或 CSV。�
 - `web/main.ts`：配置协同与 exchange 插件，提供工具栏。
 
 Unit、文件元数据和文件内容都在 `.data`，服务重启后仍在；`pnpm --filter @univerjs/collaboration-example-exchange reset`
-删除它。任务只在进程内，重启后不再可查。
+删除它。任务只在进程内，重启后不再可查（多节点共享任务存储与分离式 Exchange Worker 见 [`multi-node`](../multi-node/README.zh-CN.md) 与 Exchange Service README）。
 
 ## 工作方式
 
@@ -32,7 +32,7 @@ Unit、文件元数据和文件内容都在 `.data`，服务重启后仍在；`p
 
 导入 XLSX 时，Exchange Service 会单独保存工作簿中嵌入的图片和附件，并将这些文件关联到新建的 Unit。导出 XLSX 时，服务会按 Unit 中的引用读取这些文件。
 
-接入自己的文件存储时，可参考 [Exchange Service README 中的导入导出示例](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-exchange-service/README.zh-CN.md#导入与导出的核心)。
+接入自己的文件存储时，可参考 [Exchange Service README 中的导入导出示例](https://github.com/dream-num/univer-collaboration-sdk-community/blob/main/packages/collaboration-exchange-service/README.zh-CN.md#核心转换原理)。
 
 ## 客户端配置
 

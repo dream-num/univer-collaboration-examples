@@ -10,4 +10,4 @@ RUN pnpm --filter @univerjs/collaboration-example-multi-node... install --frozen
 ARG UNIVER_LICENSE=""
 RUN UNIVER_LICENSE="$UNIVER_LICENSE" pnpm --filter @univerjs/collaboration-example-multi-node build
 WORKDIR /app/examples/multi-node
-CMD ["node", "dist/server/main.js"]
+CMD ["node", "dist/server/collab-node/index.js"]

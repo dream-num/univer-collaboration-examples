@@ -30,7 +30,7 @@
 | [`file-service`](./examples/file-service/README.zh-CN.md) | 接入 File Service 与 File Endpoint：图片与附件上传到服务端，Unit 数据只记录文件 ID |
 | [`exchange`](./examples/exchange/README.zh-CN.md) | 基于 `exchange-node` 的 Sheet 服务端导入导出 |
 | [`all-unit`](./examples/all-unit/README.zh-CN.md) | 在一个应用里组合六种 Unit、文件、导入导出、嵌入附件、评论、历史和打印 |
-| [`multi-node`](./examples/multi-node/README.zh-CN.md) | 文件创建与列表、两个协同节点经 Redis 跨节点投递，Nginx 按 unitID 一致性哈希路由；需要多节点许可证 |
+| [`multi-node`](./examples/multi-node/README.zh-CN.md) | 协同节点、独立导入导出节点与独立 Exchange Worker 三层多节点部署，基于 Redis、RabbitMQ、Nginx、PostgreSQL 与 S3；需要多节点许可证 |
 
 ## 运行示例
 
@@ -74,7 +74,7 @@ export UNIVER_LICENSE_KEY="$(cat licenseKey.txt)"
 说明 Univer 客户端调用的路由和生产环境要改什么。
 
 `quick-start` 为保持最短装配刻意保留 Memory Adapter。其余单节点示例把协同数据写入各自的 `.data/collaboration.sqlite`，服务重启后仍会保留。
-`multi-node` 需要 Docker Compose，在容器内构建，两个节点共用一个 PostgreSQL 数据库，数据保存在 Docker volume 中。
+`multi-node` 需要 Docker Compose，在容器内构建，三层服务共用 PostgreSQL 与 S3，并配合 Redis 与 RabbitMQ 运行，持久化数据保存在 Docker volume 中。
 
 固定用户、演示授权和本地密钥仅用于教学，不是生产配置。生产接入前请阅读
 [身份与权限](https://docs.univer.ai/zh-CN/server/collaboration/identity-and-authorization)、

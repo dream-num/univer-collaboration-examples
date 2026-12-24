@@ -9,14 +9,34 @@ x-app: &app
       UNIVER_LICENSE: ${UNIVER_LICENSE:-}
   init: true
 
-x-runtime: &runtime
-  HOST: 0.0.0.0
-  PORT: "3010"
+x-storage-env: &storage-env
   DATABASE_URL: postgres://univer:univer@postgres:5432/collaboration
-  REDIS_URL: redis://redis:6379
-  # The License must cover both nodes; see README.
+  S3_ENDPOINT: http://s3:9000
+  S3_REGION: us-east-1
+  S3_BUCKET: univer-files
+  S3_ACCESS_KEY_ID: univer
+  S3_SECRET_ACCESS_KEY: univer-secret
+
+x-license-env: &license-env
+  # The License must cover both collaboration nodes; see README.
   UNIVER_LICENSE: ${UNIVER_LICENSE:-}
   UNIVER_LICENSE_KEY: ${UNIVER_LICENSE_KEY:-}
+
+x-collab-env: &collab-env
+  <<: [*storage-env, *license-env]
+  REDIS_URL: redis://redis:6379
+  HOST: 0.0.0.0
+  PORT: "3010"
+
+x-exchange-env: &exchange-env
+  <<: *storage-env
+  RABBITMQ_URL: amqp://univer:univer@rabbitmq:5672
+  HOST: 0.0.0.0
+  PORT: "3010"
+
+x-worker-env: &worker-env
+  <<: [*storage-env, *license-env]
+  RABBITMQ_URL: amqp://univer:univer@rabbitmq:5672
 
 x-health: &health
   test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3010/healthz').then(r => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1))"]
@@ -25,8 +45,8 @@ x-health: &health
   retries: 20
 
 services:
-  # Shared persistent storage for both nodes: collaboration tables, including Unit metadata.
-  # schema.sql runs once when the data directory is first initialized; the nodes never run DDL.
+  # Shared persistent metadata: collaboration records (core-s3), file metadata, and Exchange tasks.
+  # schema.sql runs once when the data directory is first initialized; nodes never run DDL.
   postgres:
     image: postgres:17.6-alpine
     environment:
@@ -34,16 +54,30 @@ services:
       POSTGRES_PASSWORD: univer
       POSTGRES_DB: collaboration
     volumes:
-      - collaboration-data-v1:/var/lib/postgresql/data
+      - collaboration-data-v3:/var/lib/postgresql/data
       - ./schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
     healthcheck:
-      # Check over TCP: during initialization only a temporary socket-only server is up.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U univer -d collaboration"]
       interval: 3s
       timeout: 3s
       retries: 20
 
-  # Shared real-time delivery and session tickets for both nodes.
+  # Shared S3-compatible object storage (RustFS):
+  # stores Sheet blocks under `collaboration/blocks/` and File blobs under `files/`.
+  s3:
+    image: rustfs/rustfs:1.1.0
+    environment:
+      RUSTFS_ACCESS_KEY: univer
+      RUSTFS_SECRET_KEY: univer-secret
+    volumes:
+      - s3-data-v1:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/health >/dev/null || nc -z 127.0.0.1 9000"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Dedicated Redis for low-latency collaboration pub/sub and short-lived session tickets.
   redis:
     image: redis:7.4.11
     healthcheck:
@@ -52,13 +86,36 @@ services:
       timeout: 3s
       retries: 20
 
+  # Dedicated message broker for Exchange jobs (durable queue, prefetch=1, manual ack, DLQ).
+  # Pin hostname and RABBITMQ_NODENAME so `--force-recreate` keeps reading the same Mnesia directory.
+  rabbitmq:
+    image: rabbitmq:4.2-management-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_NODENAME: rabbit@rabbitmq
+      RABBITMQ_DEFAULT_USER: univer
+      RABBITMQ_DEFAULT_PASS: univer
+    ports:
+      - "127.0.0.1:${RABBITMQ_UI_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq-data-v1:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Real-time collaboration nodes (stateful WebSockets + OT; require a multi-node License).
   node-a:
     <<: *app
+    command: ["node", "dist/server/collab-node/index.js"]
     environment:
-      <<: *runtime
+      <<: *collab-env
       NODE_ID: node-a
     depends_on:
       postgres:
+        condition: service_healthy
+      s3:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -66,15 +123,83 @@ services:
 
   node-b:
     <<: *app
+    command: ["node", "dist/server/collab-node/index.js"]
     environment:
-      <<: *runtime
+      <<: *collab-env
       NODE_ID: node-b
     depends_on:
       postgres:
         condition: service_healthy
+      s3:
+        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck: *health
+
+  # Stateless File + Exchange HTTP intake nodes (no sticky routing, no collaboration License seat).
+  exchange-a:
+    <<: *app
+    command: ["node", "dist/server/exchange-node/index.js"]
+    stop_grace_period: 40s
+    environment:
+      <<: *exchange-env
+      NODE_ID: exchange-a
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck: *health
+
+  exchange-b:
+    <<: *app
+    command: ["node", "dist/server/exchange-node/index.js"]
+    stop_grace_period: 40s
+    environment:
+      <<: *exchange-env
+      NODE_ID: exchange-b
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck: *health
+
+  # Independent Exchange Worker processes consuming RabbitMQ (prefetch = 1 each).
+  # Allow 40s grace period so the 30s runner.dispose() drain can commit and ack active jobs.
+  worker-1:
+    <<: *app
+    command: ["node", "dist/server/exchange-worker/index.js"]
+    stop_grace_period: 40s
+    environment:
+      <<: *worker-env
+      WORKER_ID: worker-1
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  worker-2:
+    <<: *app
+    command: ["node", "dist/server/exchange-worker/index.js"]
+    stop_grace_period: 40s
+    environment:
+      <<: *worker-env
+      WORKER_ID: worker-2
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
 
   nginx:
     image: nginx:1.30.4-alpine
@@ -87,6 +212,12 @@ services:
         condition: service_healthy
       node-b:
         condition: service_healthy
+      exchange-a:
+        condition: service_healthy
+      exchange-b:
+        condition: service_healthy
 
 volumes:
-  collaboration-data-v1:
+  collaboration-data-v3:
+  rabbitmq-data-v1:
+  s3-data-v1:

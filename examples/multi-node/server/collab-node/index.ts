@@ -1,31 +1,33 @@
 import { createServer } from "node:http";
 import express from "express";
-import { Pool } from "pg";
 import { createClient } from "redis";
 import { RedisPubSubAdapter, RedisSessionTicketStore } from "@univerjs-pro/collaboration-cluster-redis";
-import { PostgresDatabaseAdapter } from "@univerjs-pro/collaboration-database-postgres";
+import { PostgresS3DatabaseAdapter } from "@univerjs-pro/collaboration-database-postgres-s3";
 import { UniverCollabEndpoint } from "@univerjs-pro/collaboration-endpoint";
 import { UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { createNodeTransport } from "@univerjs-pro/collaboration-transport-node";
 import { ErrorCode } from "@univerjs/protocol";
+import { createPostgresPool } from "../shared/postgres.js";
+import { createS3Client } from "../shared/s3.js";
 import { UnitRepository } from "./unit-repository.js";
 import { createUnitRouter } from "./unit-routes.js";
 import { UnitService } from "./unit-service.js";
 
 const USER_ID = "demo-user";
 const NODE_ID = process.env.NODE_ID ?? "node-a";
-const databaseURL = process.env.DATABASE_URL ?? "postgres://univer:univer@127.0.0.1:5432/collaboration";
 const redisURL = process.env.REDIS_URL ?? "redis://127.0.0.1:6379";
 
-// Both nodes share one PostgreSQL database through the PostgreSQL Adapter.
-// schema.sql provisions the tables; the Adapter only verifies the schema version on startup.
-const pool = new Pool({ connectionString: databaseURL });
-pool.on("error", (error) => console.error(`[${NODE_ID}] postgres idle connection error: ${error.message}`));
-await requireDatabaseSchema();
-const database = await PostgresDatabaseAdapter.create({ pool });
+// Collaboration node: handles real-time rooms, OT commits, and document pages only.
+// Stores Unit metadata, changesets, and snapshots in PostgreSQL and large Sheet blocks in S3.
+const pool = await createPostgresPool(NODE_ID, ["collaboration.units"]);
+const s3 = await createS3Client();
+const database = await PostgresS3DatabaseAdapter.create({
+  pool,
+  s3: { client: s3.client, bucket: s3.bucket, prefix: "collaboration/blocks" },
+});
 const service = new UniverCollabService({ dbAdapter: database });
 
-// Share real-time delivery and session tickets through Redis so any node can serve any request.
+// Dedicated Redis for low-latency real-time pub/sub and short-lived session tickets.
 const redis = createClient({ url: redisURL });
 const redisSubscriber = redis.duplicate();
 for (const client of [redis, redisSubscriber]) {
@@ -88,20 +90,11 @@ async function shutdown() {
   await pubSub.dispose();
   await Promise.all([redis.close(), redisSubscriber.close()]);
   await service.dispose();
-  // The Adapter never ends the pool it was given; the application owns it and the catalog queries.
   await pool.end();
+  s3.client.destroy();
 }
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => void shutdown().catch(() => {
     process.exitCode = 1;
   }));
-}
-
-/** Fails fast when schema.sql has not been applied, instead of surfacing "relation does not exist" on the first request. */
-async function requireDatabaseSchema() {
-  const { rows } = await pool.query<{ exists: string | null }>("SELECT to_regclass('collaboration.units') AS exists");
-  if (!rows[0]?.exists) {
-    await pool.end();
-    throw new Error("Database schema is missing. Apply examples/multi-node/schema.sql first.");
-  }
 }

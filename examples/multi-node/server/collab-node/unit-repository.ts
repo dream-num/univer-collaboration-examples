@@ -1,6 +1,6 @@
 import { UniverType } from "@univerjs/protocol";
 import type { Pool } from "pg";
-import type { UnitSummary } from "../shared/units.js";
+import type { UnitSummary } from "../../shared/units.js";
 
 const summaryQuery = `
   SELECT unit_id AS "unitID", COALESCE(metadata->>'name', unit_id) AS name

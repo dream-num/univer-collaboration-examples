@@ -2,137 +2,108 @@
 
 [English](./README.md) | 简体中文
 
-在一个网关后面运行多个协同服务节点。所有节点共用一个数据库和一个 Redis：Redis 负责在节点之间传递实时消息并保存会话票据，因此任何节点都能处理任何请求。`@univerjs-pro/collaboration-cluster-redis` 提供了 Redis 适配器。
+在 Nginx 后运行多节点协同与导入导出：两个协同节点、两个导入导出节点和两个独立 **Exchange Worker**，共用 PostgreSQL 与 S3 存储，并分别使用 Redis（协同）与 RabbitMQ（导入导出队列）。
 
-本例用 Docker Compose 运行两个协同服务节点、PostgreSQL、Redis 和 Nginx，并提供简单的 Sheet 创建和文件列表，方便观察路由和验证多人协同。
+部署选型与架构说明见[部署指引](https://docs.univer.ai/zh-CN/server/deployment)与[Office 导入导出](https://docs.univer.ai/zh-CN/server/collaboration/extensions/exchange#scaling)。
+
+## 运行示例
+
+准备 Docker、Docker Compose 和覆盖两个协同节点的[许可证](https://docs.univer.ai/zh-CN/server/collaboration/license#nodes)，在仓库根目录执行：
+
+```bash
+export UNIVER_LICENSE="$(cat license.txt)"
+export UNIVER_LICENSE_KEY="$(cat licenseKey.txt)"
+docker compose -f examples/multi-node/compose.yaml up --build --force-recreate
+```
+
+也可以运行 `pnpm example:multi-node`。
+
+打开 <http://127.0.0.1:3010/>：
+
+1. 点击 **New Sheet** 创建文档，侧栏显示它分配到的协同节点（`node-a` 或 `node-b`）。
+2. 复制完整 URL 到另一个标签页，编辑同一份 Sheet 验证实时同步；再新建几份文档可观察不同文档分配到 `node-a` 与 `node-b`。
+3. 在工具栏点击 **Import** 上传 `.xlsx` / `.csv`，再点击 **Export XLSX** 或 **Export CSV**，验证独立导入导出节点与 Worker 异步转换。
+
+可选打开 RabbitMQ 管理台 <http://127.0.0.1:15672/>（`univer` / `univer`）查看 `univer.exchange.jobs` 与死信队列 `univer.exchange.jobs.dlq`。默认端口可通过 `GATEWAY_PORT` 和 `RABBITMQ_UI_PORT` 覆盖。
+
+```bash
+# 查看日志
+docker compose -f examples/multi-node/compose.yaml logs -f node-a node-b exchange-a exchange-b worker-1 worker-2
+
+# 停止服务（加 --volumes 清空演示数据）
+docker compose -f examples/multi-node/compose.yaml down
+```
 
 ## 部署结构
 
 ```mermaid
 flowchart LR
     Browser["浏览器"] --> Gateway["网关（Nginx）"]
-    subgraph nodes["协同服务节点"]
+    subgraph collab["协同节点"]
         A["node-a"]
         B["node-b"]
     end
-    Gateway --> A
-    Gateway --> B
-    subgraph shared["所有节点共用"]
-        Redis[("Redis<br/>pub/sub + 会话票据")]
-        DB[("数据库")]
+    subgraph exchange["导入导出节点"]
+        EA["exchange-a"]
+        EB["exchange-b"]
     end
-    A --- Redis
-    B --- Redis
-    A --- DB
-    B --- DB
+    subgraph workers["Exchange Worker"]
+        W1["worker-1"]
+        W2["worker-2"]
+    end
+    subgraph storage["共享存储"]
+        DB[("PostgreSQL<br/>元数据 · 变更集 · 任务表")]
+        S3[("S3（RustFS）<br/>Sheet block · 文件对象")]
+    end
+    Gateway -->|"协同请求"| collab
+    Gateway -->|"导入导出 / 文件请求"| exchange
+    collab --- Redis[("Redis<br/>pub/sub · 票据")]
+    collab --> storage
+    exchange -->|"Publisher Confirms"| MQ[("RabbitMQ<br/>持久化队列 · DLQ")]
+    MQ -->|"prefetch = 1"| workers
+    exchange --> storage
+    workers --> storage
 ```
 
-- **协同服务节点**运行同样的代码，连接同一个 `DATABASE_URL` 和同一个 `REDIS_URL`。节点可以随时增减，没有任何状态绑定在某个节点上。
-- **Redis** 需要 6.2 及以上。生产环境使用高可用的 Redis：Redis 不可用时，签票请求失败，WebSocket 建连返回可重试的 `503`。
-- **数据库**必须让所有协同服务节点都能访问，并满足 SDK 数据库适配器契约。本例通过 `@univerjs-pro/collaboration-database-postgres` 使用 PostgreSQL，通过 `/api/units` 列出未删除的 Sheet，名称来自 Unit metadata。节点不负责建表：[`schema.sql`](./schema.sql) 在 PostgreSQL 首次初始化数据目录时执行一次，节点启动时只校验 schema 存在且版本符合 Adapter 的预期。生产环境请用迁移工具管理这份 schema，并把迁移作为独立的部署步骤执行，而不是由服务自己建表。
-- **网关**把同一文档的 WebSocket 和提交发到同一个节点，其余请求随意分配，见[配置网关](#配置网关)。可以换成任何网关或负载均衡；使用 Kubernetes 时由平台管理副本，套用同样的路由规则。
+| 组件 | 源码 / 配置 | 职责 |
+| --- | --- | --- |
+| 协同节点（`node-a`、`node-b`） | [`server/collab-node/index.ts`](./server/collab-node/index.ts) | 实时协同（WebSocket 与 OT 提交）、文档列表与前端页面 |
+| 导入导出节点（`exchange-a`、`exchange-b`） | [`server/exchange-node/index.ts`](./server/exchange-node/index.ts) | 无状态 HTTP 受理（File 上传/下载代理与分离模式 Exchange 任务入队） |
+| Exchange Worker（`worker-1`、`worker-2`） | [`server/exchange-worker/index.ts`](./server/exchange-worker/index.ts) | 后台单并发消费 RabbitMQ，通过 `ExchangeJobRunner` 执行格式转换 |
+| 共享存储（PostgreSQL + S3） | [`schema.sql`](./schema.sql)、[`server/shared/`](./server/shared) | PostgreSQL 存协同元数据、文件元数据与任务表；S3（RustFS）分前缀存 Sheet block 与文件对象 |
+| Redis / RabbitMQ | [`compose.yaml`](./compose.yaml) | Redis 专用于协同 `pub/sub` 与会话票据；RabbitMQ 专用于持久化转换任务队列 |
+| 网关（Nginx） | [`nginx.conf`](./nginx.conf) | 按路径分流协同与导入导出流量，并按 `unitID` 固定同一文档的协同会话 |
 
-## 配置每个协同服务节点
+## 关键配置
 
-在 Endpoint 旁边安装适配器包和 Redis 客户端：
+### 1. 网关路由
 
-```bash
-pnpm add @univerjs-pro/collaboration-endpoint @univerjs-pro/collaboration-cluster-redis redis
-```
+[`nginx.conf`](./nginx.conf) 将协同会话固定到同一节点，其余请求按轮询分发：
 
-[`server/main.ts`](./server/main.ts) 创建一个 Redis 连接用于命令，再复制一个专门用于订阅，构造两个适配器后传给 Endpoint：
-
-```ts
-const redis = createClient({ url: redisURL });
-const redisSubscriber = redis.duplicate();
-await Promise.all([redis.connect(), redisSubscriber.connect()]);
-const pubSub = new RedisPubSubAdapter({ pubClient: redis, subClient: redisSubscriber });
-const ticketStore = new RedisSessionTicketStore({ client: redis });
-const endpoint = new UniverCollabEndpoint(service, { pubSub, ticketStore });
-```
-
-也支持 `ioredis` 和 Redis Cluster，见 `@univerjs-pro/collaboration-cluster-redis` 的 README。
-
-### 许可证
-
-每个节点从 `UNIVER_LICENSE` 和 `UNIVER_LICENSE_KEY` 读取同一份许可证。许可证要覆盖运行的
-节点数，本例是两个。单节点许可证配合 `pubSub` 启动时，节点以 `LICENSE_POLICY_INVALID` 停止。运行的节点多于许可证覆盖的数量时，
-最新加入的节点在宽限期后下线；[`server/main.ts`](./server/main.ts) 记录每次变化：
-
-```ts
-endpoint.license.on("nodesStatusChanged", ({ status, previousStatus, limit, reason }) => {
-  console.warn(`[${NODE_ID}] license.nodes ${previousStatus} -> ${status} limit=${limit}${reason ? ` reason=${reason}` : ""}`);
-});
-```
-
-Endpoint 不会释放外部传入的适配器和客户端。停止服务时按创建的反序释放：先释放 Transport，再释放 pub/sub 适配器，最后关闭两个 Redis 连接。
-
-## 配置网关
-
-把同一文档的 WebSocket 和提交固定到一个节点：提交确认和广播在本地直接推送，并且只有这个节点把文档加载进内存。其余请求发到任何节点都可以。
-
-提交请求的路径已经包含 unitID。WebSocket 的路径不含，所以 [`web/main.ts`](./web/main.ts) 给它追加 `unit` 参数，SDK 会保留这个参数：
-
-```ts
-const routingQuery = new URLSearchParams({ unit: unitID }).toString();
-const connectionConfig = {
-  collabWebSocketUrl: `${wsProtocol}://${location.host}/universer-api/comb/connect?${routingQuery}`,
-  wsSessionTicketUrl: `${baseURL}/user/session-ticket`,
-};
-```
-
-[`nginx.conf`](./nginx.conf) 把两者映射成同一个路由键，用 `hash $routing_unit consistent` 分配：
-
-| 请求 | 分配方式 |
+| 请求 | 目标上游与策略 |
 | --- | --- |
-| WebSocket `/universer-api/comb/connect` | 按 query `unit` 一致性哈希 |
-| 协同提交 `new_changes` | 按路径 `unitID` 一致性哈希 |
-| ticket、snapshot、block、fetchmissing | 轮询 |
-| 页面、文件创建与列表、鉴权 | 轮询 |
+| WebSocket `/universer-api/comb/connect`、协同提交 `new_changes` | 协同节点，按 `unit` / `unitID` 一致性哈希 |
+| ticket、snapshot、block、fetchmissing、页面与 `/api/units` | 协同节点，轮询 |
+| File 上传 `/universer-api/stream/file/*` | 导入导出节点，轮询（`client_max_body_size 50m`） |
+| File `/universer-api/file/*`、Exchange `/universer-api/exchange/*` | 导入导出节点，轮询 |
 
-`unit` 必须与当前文档 ID 一致；本例每个页面打开一份文档，切换文件时重新建连。访问权限由应用校验。如果网关会保持与上游的空闲连接，空闲超时要短于 Node.js 服务的 keep-alive 超时（默认 5 秒），否则会偶发 `502`。
+[`web/main.ts`](./web/main.ts) 在 WebSocket URL 附带 `unit` 参数以匹配哈希键，导出前先调用 `univerAPI.getCollaboration().flush(unitID)` 确保最新改动已落库。
 
-Nginx 指令参考：[一致性哈希](https://nginx.org/en/docs/http/ngx_http_upstream_module.html#hash)、[WebSocket 代理](https://nginx.org/en/docs/http/websocket.html)。
+### 2. 存储与队列要点
 
-## 运行示例
+- **PostgreSQL + S3**：协同节点与 Worker 使用 `@univerjs-pro/collaboration-database-postgres-s3` 将 Sheet block 存入 S3（`collaboration/blocks/`）；File Service 将图片与导出产物存入 S3（`files/`）。[`schema.sql`](./schema.sql) 在 PostgreSQL 首次初始化时执行一次，生产环境请用迁移工具管理。
+- **任务存储与队列**：[`exchange-store.ts`](./server/shared/exchange-store.ts) 实现 `IExchangeTaskStore` 的 6 个方法（含原子 CAS 状态流转）；[`exchange-queue.ts`](./server/shared/exchange-queue.ts) 使用 RabbitMQ 持久化队列、Publisher Confirms、`prefetch = 1`、手动确认与死信队列（DLQ），配合 [`exchange-worker/index.ts`](./server/exchange-worker/index.ts) 在 `SIGTERM` 时排空在途任务后关闭通道。
+- **中间件替换**：生产环境可将 RustFS 替换为 AWS S3 / OSS / R2，将 RabbitMQ 替换为集群 Quorum Queue、云托管队列（如 AWS SQS）或独立持久化 Redis + BullMQ。
 
-准备 Docker、Docker Compose 和覆盖两个节点的许可证，在仓库根目录执行：
+### 3. 许可证
 
-```bash
-export UNIVER_LICENSE="$(cat license.txt)"
-export UNIVER_LICENSE_KEY="$(cat licenseKey.txt)"
-```
+所有协同节点与 Exchange Worker 读取同一份许可证（`UNIVER_LICENSE` 和 `UNIVER_LICENSE_KEY`）；构建镜像时 `UNIVER_LICENSE` 同时写入浏览器产物：
 
-
-```bash
-docker compose -f examples/multi-node/compose.yaml up --build --force-recreate
-```
-
-也可以运行 `pnpm example:multi-node`，依赖安装和构建都在容器内完成。使用独立 Compose 的环境，将 `docker compose` 替换为 `docker-compose`。
-
-Compose 使用 `collaboration-data-v1` 卷保存 PostgreSQL 数据，首次使用时由 PostgreSQL 执行 `schema.sql` 初始化。
-
-打开 <http://127.0.0.1:3010/>：
-
-1. 点击 **New Sheet** 创建文件，侧栏会显示它分配到的节点，`node-a` 或 `node-b`。
-2. 把完整 URL 复制到另一个标签页，编辑同一份 Sheet，观察同步。
-3. 再创建几份文件，选择分配到另一节点的文件重复验证。
-
-`GATEWAY_PORT` 可修改默认端口 `3010`；Compose 把 `UNIVER_LICENSE` 交给浏览器构建，把两个变量都交给节点。更新代码后重新执行启动命令，会同时重建服务节点和 Nginx，避免网关保留旧容器地址；随后重新打开页面。
+- **协同节点**：许可证须覆盖运行中的协同节点数（本例为 2）；单节点许可证配合 `pubSub` 启动时会以 `LICENSE_POLICY_INVALID` 停止。
+- **Exchange Worker**：使用同一份许可证供 `@univerjs-pro/exchange-node` 校验导出授权。
+- **导入导出节点**：仅承载 HTTP 受理与文件转发，按需水平扩缩容。
 
 ## 示例范围
 
-- 节点拓扑固定：Nginx 不会把请求改发到另一个节点，示例也不提供自动故障接管。
-- 使用固定用户和演示权限，只覆盖 Sheet 协同。
-
-## 日志与停止
-
-```bash
-# 查看节点日志
-docker compose -f examples/multi-node/compose.yaml logs -f node-a node-b
-
-# 停止服务，保留数据
-docker compose -f examples/multi-node/compose.yaml down
-```
-
-需要清空演示数据时，在停止命令中加上 `--volumes`。
+- 节点拓扑固定，用于演示三层水平扩展结构，不包含自动故障接管。
+- 使用固定用户与演示权限，仅覆盖 Sheet 协同与导入导出；生产接入请替换为真实认证、ACL 与高可用基础设施集群。

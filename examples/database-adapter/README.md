@@ -54,7 +54,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const database = await PostgresDatabaseAdapter.create({ pool });
 ```
 
-The [`multi-node`](../multi-node/README.md) example runs two nodes on it.
+The [`multi-node`](../multi-node/README.md) example builds on PostgreSQL with `@univerjs-pro/collaboration-database-postgres-s3` (`PostgresS3DatabaseAdapter`) to store Sheet blocks in S3 object storage.
 
 ## Write your own Adapter
 
