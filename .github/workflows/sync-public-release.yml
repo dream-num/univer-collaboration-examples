@@ -8,11 +8,6 @@ on:
         description: "Promoted public or insider candidate SDK SemVer (e.g. 1.7.0-alpha.1 or 1.7.0)"
         required: true
         type: string
-      target_branch:
-        description: "Optional target branch override (leave empty for automatic SemVer routing between main and next)"
-        required: false
-        type: string
-        default: ""
       registry_mode:
         description: "Registry mode: public (after promotion, auto-merge) | insider (pre-promotion verification PR only)"
         required: false
@@ -60,7 +55,6 @@ jobs:
         uses: dream-num/release-actions/sync-public-sdk@v1
         with:
           version: ${{ inputs.version }}
-          target-branch: ${{ inputs.target_branch || '' }}
           lockfile-layout: workspace
           version-manifest: examples/quick-start/package.json
           version-package: "@univerjs-pro/collaboration-service"
