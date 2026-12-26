@@ -44,36 +44,36 @@ export function collectFileIDs(snapshots: readonly ISnapshot[], changesets: read
 
 function collectFromJsonText(text: string, ids: Set<string>, type: UniverType): void {
   // JSON escapes can split a UUID marker. Match decoded values and keep the original text for storage.
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(text);
-    walk(parsed, ids, type);
+    parsed = JSON.parse(text);
   } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    // Not JSON (for example an empty resource); nothing to collect.
+    if (error instanceof SyntaxError) return; // Resources may also contain plain text.
+    throw error;
   }
-}
 
-function walk(value: unknown, ids: Set<string>, type: UniverType): void {
-  if (Array.isArray(value)) {
-    for (const item of value) walk(item, ids, type);
-    return;
-  }
-  if (!value || typeof value !== "object") return;
-  const object = value as Record<string, unknown>;
-  const attachment =
-    type === UniverType.UNIVER_BASE &&
-    object["sourceType"] === "UUID" &&
-    typeof object["id"] === "string" &&
-    typeof object["name"] === "string";
-  if (
-    (attachment || object["imageSourceType"] === "UUID") &&
-    typeof object["source"] === "string" &&
-    object["source"]
-  ) {
-    ids.add(object["source"]);
-  }
-  for (const child of Object.values(object)) {
-    if (typeof child === "object") walk(child, ids, type);
+  // A valid resource can nest more deeply than the JavaScript call stack permits.
+  const pending = [parsed];
+  while (pending.length) {
+    const value = pending.pop();
+    if (value === null || typeof value !== "object") continue;
+    if (Array.isArray(value)) {
+      for (const item of value) pending.push(item);
+      continue;
+    }
+    const object = value as Record<string, unknown>;
+    const attachment =
+      type === UniverType.UNIVER_BASE &&
+      object["sourceType"] === "UUID" &&
+      typeof object["id"] === "string" &&
+      typeof object["name"] === "string";
+    const source = object["source"];
+    if ((attachment || object["imageSourceType"] === "UUID") && typeof source === "string" && source) {
+      ids.add(source);
+    }
+    for (const child of Object.values(object)) {
+      if (typeof child === "object") pending.push(child);
+    }
   }
 }
 

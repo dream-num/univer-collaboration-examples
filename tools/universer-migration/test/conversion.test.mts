@@ -370,6 +370,15 @@ describe("Universer 1.7.0 storage branches", () => {
     expect(plan.snapshots[0]?.workbook?.resources[0]?.data).toBe(drawing);
   });
 
+  it.each([
+    { leaf: "0", expected: [] },
+    { leaf: String.raw`{"imageSourceType":"UUI\u0044","source":"deep"}`, expected: ["deep"] },
+  ])("scans deeply nested resource data with leaf $leaf", ({ leaf, expected }) => {
+    const data = '{"custom":' + "[".repeat(50_000) + leaf + "]".repeat(50_000) + "}";
+    const resources = [{ ...sheet.resources[0]!, data }];
+    expect(convertUnit({ ...sheet, resources }, bodies).fileIDs).toEqual(expected);
+  });
+
   it.each([1, 2])("refuses temporary file source %i without changing ownership", (source) => {
     const file = { fileID: "temp", source, name: "a", size: 1, assign: "owner", objectKey: "key", createdAtMs: 1 };
     expect(() => fileRecord(file)).toThrow("temp");
