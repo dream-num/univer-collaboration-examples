@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/**"
+      - "**/package.json"
 
 permissions:
   contents: read
