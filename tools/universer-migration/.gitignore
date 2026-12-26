@@ -1,0 +1,2 @@
+# Local migration reports contain Unit IDs and failure details.
+*.jsonl
