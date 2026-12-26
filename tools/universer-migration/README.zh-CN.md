@@ -2,6 +2,10 @@
 
 [English](./README.md) | 简体中文
 
+Universer 是 Univer 早期的协同服务端，以 Docker 镜像交付，通过 USIP 接入业务系统。新的协同能力在 Univer
+Collaboration SDK 中提供。本工具面向已经在 Universer 中保存了文档、准备改用 SDK 的部署；**直接使用 SDK 的新项目
+不需要它。**
+
 本工具将 **Universer 1.7.0** 中的文档和编辑历史离线迁移到 **Univer Collaboration SDK 1.7.0**。
 两端都使用 PostgreSQL 和 S3 兼容存储。工具直接访问数据库和存储桶，无需启动协同服务。
 
