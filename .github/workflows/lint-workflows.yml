@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - ".github/workflows/**"
+      - "**/*npmrc*"
+      - "**/Dockerfile*"
+      - "**/*.dockerfile"
       - "**/package.json"
 
 permissions:

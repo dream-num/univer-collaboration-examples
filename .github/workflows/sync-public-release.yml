@@ -5,11 +5,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Promoted public or insider candidate SDK SemVer (e.g. 1.7.0-alpha.1 or 1.7.0)"
+        # Promoted public or insider candidate SDK SemVer (e.g. 1.7.0-alpha.1 or 1.7.0)
+        description: "SDK SemVer (e.g. 1.7.0 or 1.7.0-alpha.1)"
         required: true
         type: string
       registry_mode:
-        description: "Registry mode: public (after promotion, auto-merge) | insider (pre-promotion verification PR only)"
+        # public (after promotion, auto-merge) | insider (pre-promotion verification PR only)
+        description: "Registry mode: public or insider"
         required: false
         type: choice
         default: public
