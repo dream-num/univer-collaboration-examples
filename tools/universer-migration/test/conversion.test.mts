@@ -351,6 +351,25 @@ describe("Universer 1.7.0 storage branches", () => {
     ]);
   });
 
+  it("discovers escaped UUID sources without rewriting the serialized payloads", () => {
+    const type = UniverType.UNIVER_BASE;
+    const data = String.raw`{"value":[{"id":"a","name":"a.pdf","sourceType":"\u0055UID","source":"edited"}]}`;
+    const drawing = String.raw`{"imageSourceType":"UUI\u0044","source":"image"}`;
+    const edit = changesetRow({ revision: 2, type, mutations: [{ id: "edit", data }] });
+    const plan = convertUnit(
+      {
+        ...sheet,
+        unit: { ...unit, type },
+        changesets: [edit],
+        resources: [{ ...sheet.resources[0]!, data: drawing }],
+      },
+      bodies,
+    );
+    expect(plan.fileIDs).toEqual(["edited", "image"]);
+    expect(plan.changesets[0]?.record.mutations[0]?.data).toBe(data);
+    expect(plan.snapshots[0]?.workbook?.resources[0]?.data).toBe(drawing);
+  });
+
   it.each([1, 2])("refuses temporary file source %i without changing ownership", (source) => {
     const file = { fileID: "temp", source, name: "a", size: 1, assign: "owner", objectKey: "key", createdAtMs: 1 };
     expect(() => fileRecord(file)).toThrow("temp");

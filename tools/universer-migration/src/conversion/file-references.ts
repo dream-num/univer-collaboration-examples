@@ -43,8 +43,7 @@ export function collectFileIDs(snapshots: readonly ISnapshot[], changesets: read
 }
 
 function collectFromJsonText(text: string, ids: Set<string>, type: UniverType): void {
-  // Cheap pre-check: most resources and mutations reference no file.
-  if (!text.includes("UUID")) return;
+  // JSON escapes can split a UUID marker. Match decoded values and keep the original text for storage.
   try {
     const parsed: unknown = JSON.parse(text);
     walk(parsed, ids, type);
