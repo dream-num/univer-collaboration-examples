@@ -56,10 +56,16 @@ For an upgrade to an already public version use any short-lived branch name.
 The [Universer migration tool](../tools/universer-migration/README.md) supports one
 version pair and writes directly to SDK storage. For each upgrade, compare the
 source queries, target SQL, schema versions, MessagePack payloads and object keys
-with the new implementations. Run the opt-in storage tests on disposable
-PostgreSQL and MinIO, then migrate a copy of upgraded source data and read it
-back with the new adapters. Update the supported versions in the CLI and both
-guides together with the verified implementation. Default CI skips the storage tests.
+with the new implementations.
+
+1. Use a disposable PostgreSQL database and MinIO bucket. Set
+   `MIGRATION_TEST_DATABASE_URL`, `MIGRATION_TEST_S3_ENDPOINT`,
+   `MIGRATION_TEST_S3_BUCKET` and AWS SDK credentials. Run `pnpm test` in
+   `tools/universer-migration`. Default CI skips the storage tests, which leave
+   fixture data behind.
+2. Migrate a copy of upgraded source data and read it back with the new adapters.
+3. Update the supported versions in the CLI and both migration guides together
+   with the verified implementation.
 
 ### 3. If the release is not on the public registry yet
 
