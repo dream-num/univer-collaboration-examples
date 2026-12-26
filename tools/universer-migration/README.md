@@ -2,6 +2,11 @@
 
 English | [简体中文](./README.zh-CN.md)
 
+Universer is Univer's earlier collaboration server, delivered as Docker images and connected to business
+systems through USIP. New collaboration features are built on the Univer Collaboration SDK. This tool is
+for deployments that already store documents in Universer and are moving to the SDK; **if you start with
+the SDK directly, you do not need it.**
+
 Use this tool to migrate documents and edit history offline from **Universer 1.7.0** to the
 **Univer Collaboration SDK 1.7.0**. Both deployments must use PostgreSQL and S3-compatible
 storage. The tool accesses storage directly, so neither collaboration service needs to run.
