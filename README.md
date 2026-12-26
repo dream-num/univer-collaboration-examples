@@ -2,8 +2,7 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-This repository contains runnable examples for the Univer Collaboration SDK and an
-[offline migration tool for Universer](./tools/universer-migration/README.md). The public
+This repository contains only runnable examples for the Univer Collaboration SDK. The public
 documentation is maintained on [docs.univer.ai](https://docs.univer.ai/server/collaboration/overview).
 
 ## Start here
