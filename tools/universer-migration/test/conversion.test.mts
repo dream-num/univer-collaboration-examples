@@ -4,7 +4,7 @@ import { parseBooleanEnv, validateConfig, type MigrationConfig } from "../src/co
 import type { SourceUnitRow } from "../src/conversion/rows.js";
 import { createS3Client } from "../src/s3.js";
 import { assertContiguous, toChangesetRecord } from "../src/conversion/changeset-converter.js";
-import { collectFileIDs } from "../src/conversion/file-references.js";
+import { collectFileIDs, fileRecord } from "../src/conversion/file-references.js";
 import {
   buildPdfSnapshot,
   buildSheetBlock,
@@ -44,6 +44,11 @@ function changesetRow(overrides: Partial<ChangesetRow> = {}): ChangesetRow {
 describe("toChangesetRecord", () => {
   it("chains the base revision, because Universer keeps the client's original base", () => {
     expect(toChangesetRecord("unit-1", UniverType.UNIVER_SHEET, changesetRow()).baseRev).toBe(2);
+  });
+
+  it("rejects malformed mutation JSON before the SDK tries to parse it", () => {
+    const row = changesetRow({ mutations: [{ id: "edit", data: "{invalid" }] });
+    expect(() => toChangesetRecord("unit-1", UniverType.UNIVER_SHEET, row)).toThrow("Changeset 3 mutation 0");
   });
 
   it("keeps mutation data as the serialized string", () => {
@@ -323,6 +328,33 @@ describe("Universer 1.7.0 storage branches", () => {
       expect(sheet.blocks[0]?.blockID).toBe("b");
     },
   );
+
+  it("finds Base UUID attachments in table metadata and edits without interpreting custom Sheet data", () => {
+    const attachment = { id: "a", name: "report.pdf", sourceType: "UUID", source: "uploaded" };
+    const attachments = { a: attachment, b: { ...attachment, sourceType: "URL", source: "https://example.org" } };
+    const table = sheet.snapshots[0]!;
+    const worksheet = { ...table.worksheets[0]!, originalMeta: JSON.stringify({ resources: { attachments } }) };
+    const rows = { ...sheet, snapshots: [{ ...table, worksheets: [worksheet] }] };
+    expect(convertUnit(rows, bodies).fileIDs).toEqual([]);
+    const type = UniverType.UNIVER_BASE;
+    const data = JSON.stringify({
+      value: [
+        { ...attachment, source: "edited" },
+        { ...attachment, sourceType: "BASE64", source: "data:..." },
+        { sourceType: "UUID", source: "custom" },
+      ],
+    });
+    const edit = changesetRow({ revision: 2, type, mutations: [{ id: "edit", data }] });
+    expect(convertUnit({ ...rows, unit: { ...unit, type }, changesets: [edit] }, bodies).fileIDs).toEqual([
+      "edited",
+      "uploaded",
+    ]);
+  });
+
+  it.each([1, 2])("refuses temporary file source %i without changing ownership", (source) => {
+    const file = { fileID: "temp", source, name: "a", size: 1, assign: "owner", objectKey: "key", createdAtMs: 1 };
+    expect(() => fileRecord(file)).toThrow("temp");
+  });
 
   it("rejects missing relations instead of silently substituting empty data", () => {
     expect(() => convertUnit({ ...sheet, resources: [] }, bodies)).toThrow("Missing resource r");

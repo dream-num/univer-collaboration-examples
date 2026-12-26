@@ -47,9 +47,14 @@ function toMutations(row: ChangesetRow): IMutation[] {
   if (!Array.isArray(row.mutations)) throw new Error(`Changeset ${row.revision} has no mutation array`);
   return row.mutations.map((mutation, index) => {
     const { id, data } = (mutation ?? {}) as { id?: unknown; data?: unknown };
-    // `data` is the serialized params string; it is kept as a string, never parsed.
+    // SDK parseProtocolMutation reads JSON. Validate it, but preserve the original string verbatim.
     if (typeof id !== "string" || typeof data !== "string") {
       throw new Error(`Changeset ${row.revision} mutation ${index} is not { id, data } strings`);
+    }
+    try {
+      JSON.parse(data);
+    } catch {
+      throw new Error(`Changeset ${row.revision} mutation ${index} has invalid JSON`);
     }
     return { id, data };
   });

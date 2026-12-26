@@ -2,7 +2,8 @@
 
 [English](./README.md) | 简体中文
 
-本仓库只保存 Univer Collaboration SDK 的可运行示例。公开文档统一维护在
+本仓库提供 Univer Collaboration SDK 的可运行示例和
+[Universer 离线迁移工具](./tools/universer-migration/README.zh-CN.md)。公开文档统一维护在
 [docs.univer.ai](https://docs.univer.ai/zh-CN/server/collaboration/overview)。
 
 ## 从这里开始

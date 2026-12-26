@@ -9,6 +9,7 @@ import type { Pool, PoolClient } from "pg";
 import type { FileRecord } from "@univerjs-pro/collaboration-file-service";
 import type { UnitPlan } from "../conversion/plan.js";
 import { allBlockIDs } from "../conversion/snapshot-builder.js";
+import { inTransaction } from "../transaction.js";
 import { storeBlock, type BlockStorage } from "./blocks.js";
 
 const encoder = new Encoder({ ignoreUndefined: true });
@@ -40,9 +41,7 @@ export class TargetStore {
   }
 
   async insert(plan: UnitPlan): Promise<void> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    await inTransaction(this.pool, "BEGIN", async (client) => {
       await insertUnit(client, plan);
       await insertHistory(client, plan);
       await insertComments(client, plan);
@@ -57,13 +56,7 @@ export class TargetStore {
           plan.blocks.map((block) => block.id),
         ]);
       }
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
   }
 }
 
@@ -140,6 +133,11 @@ async function insertComments(client: PoolClient, plan: UnitPlan): Promise<void>
 
 // file v1: an embedded file shared by Units must resolve to exactly the same registration.
 async function registerFile(client: PoolClient, file: FileRecord): Promise<void> {
+  const conflict = await client.query(
+    "SELECT file_id FROM collaboration.files WHERE blob_key = $1 AND file_id <> $2 LIMIT 1",
+    [file.blobKey, file.fileID],
+  );
+  if (conflict.rowCount) throw new Error(`Object for ${file.fileID} already registered as ${conflict.rows[0].file_id}`);
   const values = [
     file.fileID,
     file.name,

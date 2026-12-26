@@ -2,6 +2,7 @@
 // protocol objects is done by the builders. The queries follow Universer's own reads
 // (internal/biz/snapshot.go, internal/data/*.go) and add `deleted_at IS NULL` where its GORM models do.
 import pg from "pg";
+import { inTransaction } from "../transaction.js";
 import type { Pool, PoolClient } from "pg";
 import type {
   SourceUnitRow,
@@ -134,18 +135,9 @@ export class UniverserDatabase {
 
   /** Runs `read` in one read-only REPEATABLE READ transaction so a Unit is read at one point in time. */
   async readConsistently<T>(read: (reader: UnitTablesReader) => Promise<T>): Promise<T> {
-    const client = await this._pool.connect();
-    try {
-      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-      const result = await read(new UnitTablesReader(client));
-      await client.query("COMMIT");
-      return result;
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
+    return inTransaction(this._pool, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", (client) =>
+      read(new UnitTablesReader(client)),
+    );
   }
 }
 
@@ -297,6 +289,24 @@ export class UnitTablesReader {
       createdAtMs: toMs(row.created_at),
       updatedAtMs: toMs(row.updated_at),
     }));
+  }
+
+  // SDK file deletion releases the object unconditionally. Check the whole stopped source,
+  // even for a single-Unit retry, so different file IDs can never share a registered object.
+  async assertExclusiveObjects(files: readonly FileRow[]): Promise<void> {
+    if (!files.length) return;
+    const { rows } = await this._client.query(
+      `SELECT f.file_id, b.object_key
+       FROM universer.file_block b
+       JOIN universer.file_meta f ON f.block_list ->> 0 = b.block_id
+       WHERE b.object_key = ANY($1::text[]) AND b.deleted_at IS NULL AND f.deleted_at IS NULL`,
+      [files.map((file) => file.objectKey)],
+    );
+    const owners = new Map(files.map((file) => [file.objectKey, file.fileID]));
+    for (const row of rows) {
+      const owner = owners.get(row.object_key);
+      if (owner !== row.file_id) throw new Error(`Files ${owner} and ${row.file_id} share an object`);
+    }
   }
 
   async files(fileIDs: readonly string[]): Promise<FileRow[]> {

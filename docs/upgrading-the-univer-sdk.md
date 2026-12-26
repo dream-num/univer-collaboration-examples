@@ -10,7 +10,7 @@
 The branch policy in [AGENTS.md](../AGENTS.md) applies: `main` depends only on
 the publicly released SDK, changes that need an unreleased SDK wait on the
 `<version>-next` branch named after the currently published version, and each
-example's `package.json` pins exact SDK versions.
+example and tool pins exact SDK versions in its `package.json`.
 
 ## Which path
 
@@ -52,6 +52,14 @@ For an upgrade to an already public version use any short-lived branch name.
   changes them.
 - Update the `packageExtensions` entries in `pnpm-workspace.yaml` to the same
   version.
+
+The [Universer migration tool](../tools/universer-migration/README.md) supports one
+version pair and writes directly to SDK storage. For each upgrade, compare the
+source queries, target SQL, schema versions, MessagePack payloads and object keys
+with the new implementations. Run the opt-in storage tests on disposable
+PostgreSQL and MinIO, then migrate a copy of upgraded source data and read it
+back with the new adapters. Update the supported versions in the CLI and both
+guides together with the verified implementation. Default CI skips the storage tests.
 
 ### 3. If the release is not on the public registry yet
 

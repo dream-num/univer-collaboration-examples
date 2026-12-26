@@ -21,6 +21,9 @@ export async function runMigration(config: MigrationConfig, onResult?: (result: 
   const sourcePool = createUniverserPool(config.source.databaseUrl, 1);
   const sourceS3 = createS3Client(config.source.s3);
   const pool = config.dryRun ? undefined : new pg.Pool({ connectionString: config.target.databaseUrl, max: 2 });
+  // pg evicts broken idle clients and emits the error on the pool. The next Unit can reconnect.
+  sourcePool.on("error", (error) => console.error("Idle source connection lost", error.message));
+  pool?.on("error", (error) => console.error("Idle target connection lost", error.message));
   const client = config.dryRun ? undefined : createS3Client(config.target.s3);
   try {
     const database = new UniverserDatabase(sourcePool);

@@ -9,6 +9,7 @@ import pg from "pg";
 import { expect, it } from "vitest";
 import { convertUnit } from "../src/conversion/unit.js";
 import { UniverserBlobStore } from "../src/s3.js";
+import { createUniverserPool, UniverserDatabase } from "../src/source/universer-database.js";
 import { TargetStore } from "../src/target/target-store.js";
 
 it.skipIf(!process.env.MIGRATION_TEST_DATABASE_URL)(
@@ -83,7 +84,7 @@ it.skipIf(!process.env.MIGRATION_TEST_DATABASE_URL)(
           size: 8,
           source: 3,
           assign: unitID,
-          blobKey: "image",
+          blobKey: `image/${unitID}`,
           contentType: "image/png",
           createdAt: 321,
         },
@@ -117,6 +118,17 @@ it.skipIf(!process.env.MIGRATION_TEST_DATABASE_URL)(
       const changed = source.blocks.map((block) => ({ ...block, data: new Uint8Array([1]) }));
       await expect(target.insert({ ...source, blocks: changed })).rejects.toThrow("differs");
       await target.insert(source);
+      const alias = {
+        ...source,
+        record: { ...source.record, unitID: randomUUID() },
+        snapshots: [],
+        changesets: [],
+        blocks: [],
+        comments: [],
+        files: [{ ...source.files[0]!, fileID: randomUUID() }],
+      };
+      await expect(target.insert(alias)).rejects.toThrow("already registered");
+      await target.insert({ ...alias, files: source.files });
       await expect(target.assertEmpty()).rejects.toThrow("empty target");
       await expect(target.insert({ ...source, deletedAtMs: 999 })).rejects.toThrow("already exists");
       expect(await core.getUnit(ctx, unitID)).toMatchObject({ headRevision: 2, creatorID: "user", createdAt: 123 });
@@ -137,7 +149,7 @@ it.skipIf(!process.env.MIGRATION_TEST_DATABASE_URL)(
       ).toMatchObject({ content: "hello", createdAt: 321 });
       const files = await PostgresFileDatabaseAdapter.create({ pool });
       expect(await files.get(unitID, { ...ctx, request: { fileID: unitID } })).toMatchObject({
-        blobKey: "image",
+        blobKey: `image/${unitID}`,
         createdAt: 321,
       });
     } finally {
@@ -146,4 +158,23 @@ it.skipIf(!process.env.MIGRATION_TEST_DATABASE_URL)(
     }
   },
   30_000,
+);
+
+it.skipIf(!process.env.MIGRATION_TEST_DATABASE_URL)(
+  "survives PostgreSQL disconnects while waiting between queries and reconnects for the next Unit",
+  async () => {
+    const pool = createUniverserPool(process.env.MIGRATION_TEST_DATABASE_URL!, 1);
+    try {
+      const source = new UniverserDatabase(pool);
+      await pool.query("SET idle_in_transaction_session_timeout = '100ms'");
+      await expect(
+        source.readConsistently(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        }),
+      ).rejects.toThrow(/timeout/);
+      await expect(source.readConsistently(async () => "next")).resolves.toBe("next");
+    } finally {
+      await pool.end();
+    }
+  },
 );

@@ -30,8 +30,10 @@ export async function migrateUnit(unitID: string, { database, blobs, target }: U
     const found = new Set(files.map((file) => file.fileID));
     const missing = references.filter((id) => !found.has(id));
     if (missing.length) throw new Error(`Missing referenced files: ${missing.join(", ")}`);
+    const records = files.map(fileRecord);
+    await tables.assertExclusiveObjects(files);
     for (const file of files) await blobs.check(file.objectKey, file.size);
-    return { ...converted, files: files.map(fileRecord) };
+    return { ...converted, files: records };
   });
 
   if (target) await target.insert(plan);
