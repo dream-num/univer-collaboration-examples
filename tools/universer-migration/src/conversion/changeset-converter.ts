@@ -1,14 +1,10 @@
 // Converts Universer changeset rows to SDK `ChangesetRecord`s. Pure functions.
 import type { ChangesetRecord } from "@univerjs-pro/collaboration-service";
 import type { IMutation, UniverType } from "@univerjs/protocol";
-import type { SourceChangeset } from "../model.js";
-import type { ChangesetRow } from "./universer-database.js";
-
-export function toSourceChangeset(unitID: string, type: UniverType, row: ChangesetRow): SourceChangeset {
-  return { record: toChangesetRecord(unitID, type, row), createdAtMs: row.createdAtMs };
-}
+import type { ChangesetRow } from "./rows.js";
 
 /**
+ * Universer 1.7.0 internal/data/changeset.go FetchChangesets reads mutations, not orig_mutations.
  * Universer stores the client's original `base_rev`, which lags behind `revision - 1` after
  * concurrent edits, while the stored mutations are already transformed to `revision - 1`. The SDK
  * requires confirmed changesets to chain (`baseRev = revision - 1`), so the base is rewritten.
@@ -19,6 +15,7 @@ export function toSourceChangeset(unitID: string, type: UniverType, row: Changes
  * Universer does not store `memberID`; it identifies a live connection and is written as `''`.
  */
 export function toChangesetRecord(unitID: string, type: UniverType, row: ChangesetRow): ChangesetRecord {
+  if (row.type !== type) throw new Error(`Changeset ${row.revision} has type ${row.type}, expected ${type}`);
   const sid = row.sid || `universer-server-${row.revision}`;
   return {
     unitID,
@@ -39,7 +36,9 @@ export function toChangesetRecord(unitID: string, type: UniverType, row: Changes
 export function assertContiguous(changesets: readonly ChangesetRow[], firstRevision: number): void {
   changesets.forEach((row, index) => {
     if (row.revision !== firstRevision + index) {
-      throw new Error(`Changesets are not contiguous: expected revision ${firstRevision + index}, found ${row.revision}`);
+      throw new Error(
+        `Changesets are not contiguous: expected revision ${firstRevision + index}, found ${row.revision}`,
+      );
     }
   });
 }

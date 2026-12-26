@@ -1,166 +1,62 @@
-// All writes to the SDK database and bucket.
-//
-// Unit creation, snapshots and file records go through the adapters' public methods, which own the
-// block objects, the block ledger and the file schema. Changesets, comments and the deleted state are
-// written with SQL because the public methods replace their timestamps with the current time, and
-// the migration keeps the original ones. Those statements depend on the storage format of
-//   - `@univerjs-pro/collaboration-database-postgres-s3`, schema component `core-s3` version 1:
-//     `collaboration.units` and `collaboration.changesets`, payload = MessagePack of the protocol
-//     changeset without `metadata`, encoded with `ignoreUndefined: true`;
-//   - `@univerjs-pro/collaboration-comment-database-postgres`, schema component `comment` version 1:
-//     `collaboration.comments`, a root comment has `reply_id = thread_id`.
-// `open()` refuses other versions.
+// The SDK adapters own DDL. Their public write methods commit separately and generate timestamps.
+// Use their 1.7.0 storage layout in one INSERT-only transaction to preserve times and retry failed Units.
 import { randomUUID } from "node:crypto";
 import { Encoder } from "@msgpack/msgpack";
-import type { S3Client } from "@aws-sdk/client-s3";
 import { PostgresCommentDatabaseAdapter } from "@univerjs-pro/collaboration-comment-database-postgres";
 import { PostgresS3DatabaseAdapter } from "@univerjs-pro/collaboration-database-postgres-s3";
 import { PostgresFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-postgres";
-import type { FileContext, FileRecord } from "@univerjs-pro/collaboration-file-service";
-import type { DatabaseContext, UnitMetadata } from "@univerjs-pro/collaboration-service";
-import type { ISheetBlock, ISnapshot } from "@univerjs/protocol";
-import pg from "pg";
-import type { Pool } from "pg";
-import type { SourceChangeset, SourceComment, SourceFile, SourceSnapshot, SourceUnitRow } from "../model.js";
+import type { Pool, PoolClient } from "pg";
+import type { FileRecord } from "@univerjs-pro/collaboration-file-service";
+import type { UnitPlan } from "../conversion/plan.js";
+import { allBlockIDs } from "../conversion/snapshot-builder.js";
+import { storeBlock, type BlockStorage } from "./blocks.js";
 
-const SUPPORTED_SCHEMA_VERSIONS: Readonly<Record<string, number>> = { "core-s3": 1, comment: 1 };
-const CHANGESET_INSERT_BATCH = 200;
-const MIGRATION_USER_ID = "universer-migration";
-export const MIGRATED_BLOCK_ID_PREFIX = "universer";
-
-export interface TargetUnitState {
-  readonly headRevision: number;
-  readonly deletedStatus: "soft" | "hard" | null;
-  readonly deletedAtMs: number | null;
-  /** Highest stored snapshot revision. */
-  readonly snapshotRevision: number;
-  /** Head revision previously confirmed by replay verification, if any. */
-  readonly verifiedHead: number | null;
-}
-
-export interface TargetStoreOptions {
-  readonly databaseUrl: string;
-  readonly s3Client: S3Client;
-  readonly bucket: string;
-  readonly blockPrefix?: string;
-  readonly poolSize: number;
-}
+const encoder = new Encoder({ ignoreUndefined: true });
 
 export class TargetStore {
-  private readonly _encoder = new Encoder({ ignoreUndefined: true });
-
   private constructor(
-    private readonly _pool: Pool,
-    private readonly _core: PostgresS3DatabaseAdapter,
-    private readonly _files: PostgresFileDatabaseAdapter,
+    private readonly pool: Pool,
+    private readonly storage: BlockStorage,
   ) {}
 
-  /** Creates the SDK schemas on first use and checks the versions the SQL writes depend on. */
-  static async open(options: TargetStoreOptions): Promise<TargetStore> {
-    const pool = new pg.Pool({ connectionString: options.databaseUrl, max: options.poolSize });
-    try {
-      const core = await PostgresS3DatabaseAdapter.create({
-        pool,
-        s3: {
-          client: options.s3Client,
-          bucket: options.bucket,
-          ...(options.blockPrefix ? { prefix: options.blockPrefix } : {}),
-        },
-      });
-      await PostgresCommentDatabaseAdapter.create({ pool });
-      const files = await PostgresFileDatabaseAdapter.create({ pool });
-      const store = new TargetStore(pool, core, files);
-      await store._assertSchemaVersions();
-      return store;
-    } catch (error) {
-      await pool.end();
-      throw error;
+  static async open(pool: Pool, storage: BlockStorage): Promise<TargetStore> {
+    await PostgresS3DatabaseAdapter.create({ pool, s3: storage });
+    await PostgresCommentDatabaseAdapter.create({ pool });
+    await PostgresFileDatabaseAdapter.create({ pool });
+    const { rows } = await pool.query("SELECT component, version FROM collaboration.schema_versions");
+    const versions = new Map(rows.map((row) => [row.component, Number(row.version)]));
+    for (const [component, expected] of Object.entries({ "core-s3": 1, comment: 2, file: 1 })) {
+      if (versions.get(component) !== expected) throw new Error(`Expected ${component} schema v${expected}`);
     }
+    return new TargetStore(pool, storage);
   }
 
-  /** The core adapter, for verification reads. */
-  get core(): PostgresS3DatabaseAdapter {
-    return this._core;
+  // Full runs start from an empty database. Explicit --unit retries can coexist with earlier commits.
+  async assertEmpty(): Promise<void> {
+    const { rows } = await this.pool.query(`
+      SELECT 1 FROM collaboration.units UNION ALL SELECT 1 FROM collaboration.comments
+      UNION ALL SELECT 1 FROM collaboration.files LIMIT 1`);
+    if (rows.length) throw new Error("Full migration requires an empty target. Retry failed Units with --unit");
   }
 
-  async close(): Promise<void> {
-    await this._pool.end();
-  }
-
-  async getUnitState(unitID: string): Promise<TargetUnitState | null> {
-    const { rows } = await this._pool.query(
-      `SELECT u.head_revision, u.deleted_status, u.deleted_at_ms,
-              u.metadata->'migratedFrom'->'verifiedHead' AS verified_head,
-              (SELECT max(revision) FROM collaboration.snapshots s WHERE s.unit_id = u.unit_id) AS snapshot_revision
-       FROM collaboration.units u WHERE u.unit_id = $1`,
-      [unitID],
-    );
-    const row = rows[0];
-    if (!row) return null;
-    return {
-      headRevision: Number(row.head_revision),
-      deletedStatus: row.deleted_status ?? null,
-      deletedAtMs: row.deleted_at_ms === null ? null : Number(row.deleted_at_ms),
-      snapshotRevision: Number(row.snapshot_revision ?? 0),
-      verifiedHead: typeof row.verified_head === "number" ? row.verified_head : null,
-    };
-  }
-
-  /** Creates the Unit with its revision 1 snapshot. The original creator and creation time are kept. */
-  async createUnit(
-    unit: SourceUnitRow,
-    creatorID: string,
-    metadata: UnitMetadata,
-    snapshot: ISnapshot,
-    sheetBlocks: readonly ISheetBlock[],
-  ): Promise<void> {
-    const prefixed = prefixSnapshotBlocks({ snapshot, sheetBlocks });
-    const result = await this._core.createUnit(context({ unitID: unit.unitID, type: unit.type }), {
-      record: {
-        unitID: unit.unitID,
-        type: unit.type,
-        headRevision: 1,
-        creatorID,
-        createdAt: unit.createdAtMs,
-        metadata,
-      },
-      snapshot: prefixed.snapshot,
-      sheetBlocks: prefixed.sheetBlocks,
-    });
-    if (result.status !== "created") throw new Error("Unit already exists in the target");
-  }
-
-  /**
-   * Appends changesets after `expectedHead` in one transaction and moves the head, with the original
-   * creation times. Fails without writing when the target head is not `expectedHead`.
-   */
-  async appendChangesets(
-    unitID: string,
-    expectedHead: number,
-    changesets: readonly SourceChangeset[],
-    metadata: UnitMetadata,
-  ): Promise<void> {
-    if (!changesets.length) return;
-    const client = await this._pool.connect();
+  async insert(plan: UnitPlan): Promise<void> {
+    const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const { rows } = await client.query(
-        "SELECT head_revision FROM collaboration.units WHERE unit_id = $1 AND deleted_status IS NULL FOR UPDATE",
-        [unitID],
-      );
-      const head = rows[0] ? Number(rows[0].head_revision) : null;
-      if (head !== expectedHead) {
-        throw new Error(`Target head is ${head ?? "missing"}, expected ${expectedHead}`);
+      await insertUnit(client, plan);
+      await insertHistory(client, plan);
+      await insertComments(client, plan);
+      for (const file of plan.files) await registerFile(client, file);
+
+      for (const block of plan.blocks) {
+        await storeBlock(this.storage, plan.record.unitID, block.id, Buffer.from(encoder.encode(block)));
       }
-      for (let start = 0; start < changesets.length; start += CHANGESET_INSERT_BATCH) {
-        await this._insertChangesets(client, unitID, changesets.slice(start, start + CHANGESET_INSERT_BATCH));
+      if (plan.blocks.length) {
+        await client.query("INSERT INTO collaboration.sheet_blocks (unit_id, block_id) SELECT $1, unnest($2::text[])", [
+          plan.record.unitID,
+          plan.blocks.map((block) => block.id),
+        ]);
       }
-      const last = changesets.at(-1) as SourceChangeset;
-      await client.query("UPDATE collaboration.units SET head_revision = $2, metadata = $3::jsonb WHERE unit_id = $1", [
-        unitID,
-        last.record.revision,
-        JSON.stringify(metadata),
-      ]);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
@@ -169,186 +65,101 @@ export class TargetStore {
       client.release();
     }
   }
+}
 
-  async saveSnapshot(snapshot: ISnapshot, sheetBlocks: readonly ISheetBlock[]): Promise<void> {
-    const prefixed = prefixSnapshotBlocks({ snapshot, sheetBlocks });
-    await this._core.saveSnapshot(context({ unitID: snapshot.unitID, type: snapshot.type, revision: snapshot.rev }), {
-      snapshot: prefixed.snapshot,
-      sheetBlocks: prefixed.sheetBlocks,
-    });
-  }
+// The unique unit_id reserves the ID before any other write, including S3. This also rejects tombstones.
+async function insertUnit(client: PoolClient, { record, deletedAtMs }: UnitPlan): Promise<void> {
+  const result = await client.query(
+    `INSERT INTO collaboration.units
+       (unit_id, type, head_revision, creator_id, created_at_ms, metadata, deleted_status, deleted_at_ms)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (unit_id) DO NOTHING`,
+    [
+      record.unitID,
+      record.type,
+      record.headRevision,
+      record.creatorID,
+      record.createdAt,
+      record.metadata,
+      deletedAtMs === null ? null : "soft",
+      deletedAtMs,
+    ],
+  );
+  if (!result.rowCount) throw new Error(`Target unit ${record.unitID} already exists`);
+}
 
-  /** Inserts comments that are not stored yet, keeping their times. Replies take the root's state. */
-  async insertComments(unitID: string, comments: readonly SourceComment[]): Promise<number> {
-    const solvedByThread = new Map(
-      comments.filter((comment) => comment.replyID === comment.threadID).map((root) => [root.threadID, root.solved]),
-    );
-    let inserted = 0;
-    for (const comment of comments) {
-      const result = await this._pool.query(
-        `INSERT INTO collaboration.comments
-           (unit_id, thread_id, reply_id, author_user_id, content, mentions, solved, created_at, updated_at, generation)
-         VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9, $10)
-         ON CONFLICT (unit_id, reply_id) DO NOTHING`,
-        [
-          unitID,
-          comment.threadID,
-          comment.replyID,
-          comment.authorUserID,
-          comment.content,
-          comment.mentions,
-          solvedByThread.get(comment.threadID) ?? comment.solved,
-          comment.createdAtMs,
-          comment.updatedAtMs,
-          randomUUID(),
-        ],
-      );
-      inserted += result.rowCount ?? 0;
-    }
-    return inserted;
-  }
-
-  /**
-   * Registers files in place: the SDK record keeps the Universer file ID and points at the existing
-   * object, so snapshots need no rewriting and no object is copied. The SDK file service must use the
-   * Universer bucket.
-   */
-  async registerFiles(files: readonly SourceFile[]): Promise<number> {
-    let registered = 0;
-    for (const file of files) {
-      const ctx = fileContext({ fileID: file.fileID });
-      if (await this._files.get(file.fileID, ctx)) continue;
-      const record: FileRecord = {
-        fileID: file.fileID,
-        name: file.name,
-        size: file.size,
-        contentType: contentTypeOf(file.name),
-        source: file.source,
-        assign: file.assign,
-        blobKey: file.objectKey,
-        createdAt: file.createdAtMs,
-      };
-      await this._files.create(record, ctx);
-      registered += 1;
-    }
-    return registered;
-  }
-
-  /** Sets or clears the soft-deleted state with the original deletion time. Hard deletes are never touched. */
-  async setSoftDeleted(unitID: string, deletedAtMs: number | null): Promise<void> {
-    await this._pool.query(
-      `UPDATE collaboration.units
-       SET deleted_status = $2, deleted_at_ms = $3
-       WHERE unit_id = $1 AND deleted_status IS DISTINCT FROM 'hard'`,
-      [unitID, deletedAtMs === null ? null : "soft", deletedAtMs],
+// core-s3 v1: getSnapshot decodes ISnapshot. getChangesets combines the protocol payload with JSONB metadata.
+async function insertHistory(client: PoolClient, plan: UnitPlan): Promise<void> {
+  for (const snapshot of plan.snapshots) {
+    await client.query(
+      "INSERT INTO collaboration.snapshots (unit_id, revision, payload, block_ids) VALUES ($1,$2,$3,$4)",
+      [snapshot.unitID, snapshot.rev, Buffer.from(encoder.encode(snapshot)), allBlockIDs(snapshot)],
     );
   }
-
-  /** Records the head revision confirmed by replay verification in `metadata.migratedFrom.verifiedHead`. */
-  async markReplayVerified(unitID: string, headRevision: number): Promise<void> {
-    await this._pool.query(
-      `UPDATE collaboration.units
-       SET metadata = jsonb_set(
-         jsonb_set(
-           COALESCE(metadata, '{}'::jsonb),
-           '{migratedFrom}',
-           COALESCE(metadata->'migratedFrom', '{}'::jsonb),
-           true
-         ),
-         '{migratedFrom,verifiedHead}',
-         to_jsonb($2::int),
-         true
-       )
-       WHERE unit_id = $1`,
-      [unitID, headRevision],
-    );
-  }
-
-  private async _insertChangesets(client: pg.PoolClient, unitID: string, changesets: readonly SourceChangeset[]): Promise<void> {
-    const values: unknown[] = [];
-    const tuples = changesets.map(({ record, createdAtMs }, index) => {
-      // Same layout as the adapter's commitChangeset: payload without metadata, createTime in seconds,
-      // created_at_ms in milliseconds.
-      const { metadata, ...protocolChangeset } = record;
-      const base = index * 8;
-      values.push(
-        unitID,
-        record.revision,
-        record.baseRev,
-        record.sid ?? "",
-        record.reqId ?? 1,
-        createdAtMs,
-        Buffer.from(this._encoder.encode(protocolChangeset)),
-        JSON.stringify(metadata),
-      );
-      return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, $${base + 7}, $${base + 8}::jsonb)`;
-    });
+  for (const { record, createdAtMs } of plan.changesets) {
+    const { metadata, ...payload } = record;
     await client.query(
       `INSERT INTO collaboration.changesets
          (unit_id, revision, base_revision, sid, req_id, created_at_ms, payload, metadata)
-       VALUES ${tuples.join(", ")}`,
-      values,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [
+        record.unitID,
+        record.revision,
+        record.baseRev,
+        record.sid,
+        record.reqId,
+        createdAtMs,
+        Buffer.from(encoder.encode(payload)),
+        metadata,
+      ],
     );
   }
+}
 
-  private async _assertSchemaVersions(): Promise<void> {
-    const { rows } = await this._pool.query<{ component: string; version: number }>(
-      "SELECT component, version FROM collaboration.schema_versions",
+// comment v2: Universer has no directed replies, attachment list or reactions. Leave those fields unset.
+async function insertComments(client: PoolClient, plan: UnitPlan): Promise<void> {
+  for (const comment of plan.comments) {
+    await client.query(
+      `INSERT INTO collaboration.comments
+         (unit_id, thread_id, reply_id, author_user_id, content, mentions, solved, created_at, updated_at, generation)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [
+        plan.record.unitID,
+        comment.threadID,
+        comment.replyID,
+        comment.authorUserID,
+        comment.content,
+        comment.mentions,
+        comment.solved,
+        comment.createdAtMs,
+        comment.updatedAtMs,
+        randomUUID(),
+      ],
     );
-    const versions = new Map(rows.map((row) => [row.component, Number(row.version)]));
-    for (const [component, version] of Object.entries(SUPPORTED_SCHEMA_VERSIONS)) {
-      if (versions.get(component) !== version) {
-        throw new Error(
-          `Target schema ${component} is version ${versions.get(component) ?? "missing"}; this tool writes version ${version}`,
-        );
-      }
-    }
   }
 }
 
-function context(request: object): DatabaseContext {
-  return { userID: MIGRATION_USER_ID, customData: Object.create(null) as Record<string, unknown>, request };
-}
-
-function fileContext(request: { readonly fileID: string }): FileContext {
-  return { userID: MIGRATION_USER_ID, customData: Object.create(null) as Record<string, unknown>, request };
-}
-
-const CONTENT_TYPES: Readonly<Record<string, string>> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  svg: "image/svg+xml",
-  bmp: "image/bmp",
-  pdf: "application/pdf",
-  json: "application/json",
-};
-
-// Universer keeps no content type; it is derived from the file name.
-function contentTypeOf(name: string): string {
-  const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
-  return CONTENT_TYPES[extension] ?? "application/octet-stream";
-}
-
-/** Namespaces migrated Sheet block IDs (`universer<sourceID>`) so they stay distinct from SDK content hashes. */
-export function migratedBlockID(sourceBlockID: string): string {
-  return `${MIGRATED_BLOCK_ID_PREFIX}${sourceBlockID}`;
-}
-
-/** Applies `migratedBlockID` to a snapshot's `blockMeta` and its `ISheetBlock` entries. */
-export function prefixSnapshotBlocks(source: SourceSnapshot): SourceSnapshot {
-  const workbook = source.snapshot.workbook;
-  if (!workbook) return source;
-  const blockMeta = Object.fromEntries(
-    Object.entries(workbook.blockMeta).map(([sheetID, meta]) => [
-      sheetID,
-      { ...meta, blocks: meta.blocks.map(migratedBlockID) },
-    ]),
+// file v1: an embedded file shared by Units must resolve to exactly the same registration.
+async function registerFile(client: PoolClient, file: FileRecord): Promise<void> {
+  const values = [
+    file.fileID,
+    file.name,
+    file.size,
+    file.contentType,
+    file.source,
+    file.assign,
+    file.blobKey,
+    file.createdAt,
+  ];
+  const result = await client.query(
+    `INSERT INTO collaboration.files (file_id, name, size, content_type, source, assign, blob_key, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (file_id) DO NOTHING`,
+    values,
   );
-  return {
-    snapshot: { ...source.snapshot, workbook: { ...workbook, blockMeta } },
-    sheetBlocks: source.sheetBlocks.map((block) => ({ ...block, id: migratedBlockID(block.id) })),
-  };
+  if (result.rowCount) return;
+  const existing = await client.query(
+    `SELECT 1 FROM collaboration.files WHERE file_id=$1 AND name=$2 AND size=$3 AND content_type=$4
+       AND source=$5 AND assign=$6 AND blob_key=$7 AND created_at=$8`,
+    values,
+  );
+  if (!existing.rowCount) throw new Error(`Target file ${file.fileID} has different metadata`);
 }

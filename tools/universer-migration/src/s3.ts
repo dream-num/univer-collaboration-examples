@@ -1,4 +1,4 @@
-import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { GetObjectCommand, HeadObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import type { S3Location } from "./config.js";
 
 export function createS3Client(location: S3Location): S3Client {
@@ -24,9 +24,16 @@ export class UniverserBlobStore {
     private readonly _bucket: string,
   ) {}
 
-  async read(key: string): Promise<Uint8Array> {
+  async check(key: string, size: number): Promise<void> {
+    const result = await this._client.send(new HeadObjectCommand({ Bucket: this._bucket, Key: key }));
+    if (result.ContentLength !== size) throw new Error(`Unexpected size for object ${key}`);
+  }
+
+  async read(key: string, size: number): Promise<Uint8Array> {
     const result = await this._client.send(new GetObjectCommand({ Bucket: this._bucket, Key: key }));
     if (!result.Body) throw new Error(`Object ${key} has no body`);
-    return result.Body.transformToByteArray();
+    const body = await result.Body.transformToByteArray();
+    if (body.byteLength !== size) throw new Error(`Unexpected size for object ${key}`);
+    return body;
   }
 }

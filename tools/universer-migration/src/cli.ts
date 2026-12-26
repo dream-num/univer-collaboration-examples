@@ -3,59 +3,29 @@
 // stay out of the shell history.
 import { parseArgs } from "node:util";
 import { parseBooleanEnv, type MigrationConfig, type S3Location } from "./config.js";
-import { runMigration } from "./pipeline/run-migration.js";
+import { runMigration } from "./batch/run-migration.js";
 
 const HELP = `Usage: pnpm migrate [options]
 
-Copies Universer data (Universer 1.6.2, PostgreSQL) into the Univer Collaboration
-PostgreSQL + S3 database adapter. See README for the procedure.
+Offline Universer 1.7.0 to Collaboration SDK 1.7.0. Stop writes first.
+Use an empty target. Existing unit IDs fail without overwrite.
 
-Source (Universer)
-  --source-database-url <url>   or UNIVERSER_DATABASE_URL
-  --source-s3-endpoint <url>    or UNIVERSER_S3_ENDPOINT
-  --source-s3-region <region>   or UNIVERSER_S3_REGION      (default us-east-1)
-  --source-s3-bucket <name>     or UNIVERSER_S3_BUCKET      (default univer)
-  --source-s3-path-style        or UNIVERSER_S3_PATH_STYLE  (default false; set true for MinIO)
-                                UNIVERSER_S3_ACCESS_KEY_ID, UNIVERSER_S3_SECRET_ACCESS_KEY
-
-Target (Univer Collaboration)
-  --target-database-url <url>   or TARGET_DATABASE_URL
-  --target-s3-endpoint <url>    or TARGET_S3_ENDPOINT
-  --target-s3-region <region>   or TARGET_S3_REGION         (default us-east-1)
-  --target-s3-bucket <name>     or TARGET_S3_BUCKET
-  --target-s3-path-style        or TARGET_S3_PATH_STYLE     (default false; set true for MinIO)
-  --target-block-prefix <path>  or TARGET_BLOCK_PREFIX
-                                TARGET_S3_ACCESS_KEY_ID, TARGET_S3_SECRET_ACCESS_KEY
-
-Run
-  --unit <id>                   migrate only this unit (repeatable)
-  --concurrency <n>             units migrated at the same time (default 4)
-  --dry-run                     read and rebuild the source only, write nothing
-  --verify-replay               replay each migrated unit to its head with the SDK runtime
-  --default-creator <id>        creator for units without one (default universer-migration)
-  --manifest <path>             result file (default universer-migration-manifest.jsonl)
+  --dry-run             check the source without connecting to the target
+  --unit <id>           select a unit (repeatable, default all)
+  --manifest <path>     append results (default universer-migration-manifest.jsonl)
   -h, --help
+
+Set UNIVERSER_DATABASE_URL and TARGET_DATABASE_URL. For each side set
+UNIVERSER_ or TARGET_ followed by S3_BUCKET, S3_ENDPOINT, S3_REGION,
+S3_PATH_STYLE, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY as needed.
+TARGET_BLOCK_PREFIX must match the SDK database adapter's s3.prefix.
 `;
 
 async function main(): Promise<number> {
   const { values } = parseArgs({
     options: {
-      "source-database-url": { type: "string" },
-      "source-s3-endpoint": { type: "string" },
-      "source-s3-region": { type: "string" },
-      "source-s3-bucket": { type: "string" },
-      "source-s3-path-style": { type: "boolean" },
-      "target-database-url": { type: "string" },
-      "target-s3-endpoint": { type: "string" },
-      "target-s3-region": { type: "string" },
-      "target-s3-bucket": { type: "string" },
-      "target-s3-path-style": { type: "boolean" },
-      "target-block-prefix": { type: "string" },
       unit: { type: "string", multiple: true },
-      concurrency: { type: "string" },
       "dry-run": { type: "boolean" },
-      "verify-replay": { type: "boolean" },
-      "default-creator": { type: "string" },
       manifest: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
@@ -65,75 +35,44 @@ async function main(): Promise<number> {
     return 0;
   }
   const env = process.env;
-  const s3 = (
-    prefix: "UNIVERSER" | "TARGET",
-    endpoint?: string,
-    region?: string,
-    bucket?: string,
-    pathStyle?: boolean,
-  ): S3Location => {
+  function location(prefix: "UNIVERSER" | "TARGET") {
+    const endpoint = env[`${prefix}_S3_ENDPOINT`];
     const accessKeyId = env[`${prefix}_S3_ACCESS_KEY_ID`];
     const secretAccessKey = env[`${prefix}_S3_SECRET_ACCESS_KEY`];
-    const resolvedEndpoint = endpoint ?? env[`${prefix}_S3_ENDPOINT`];
-    const pathStyleEnv = `${prefix}_S3_PATH_STYLE`;
-    return {
-      region: region ?? env[`${prefix}_S3_REGION`] ?? "us-east-1",
-      bucket: bucket ?? env[`${prefix}_S3_BUCKET`] ?? (prefix === "UNIVERSER" ? "univer" : ""),
-      forcePathStyle: pathStyle ?? parseBooleanEnv(pathStyleEnv, env[pathStyleEnv]) ?? false,
-      ...(resolvedEndpoint ? { endpoint: resolvedEndpoint } : {}),
+    const pathStyle = `${prefix}_S3_PATH_STYLE`;
+    const s3: S3Location = {
+      bucket: env[`${prefix}_S3_BUCKET`] ?? "",
+      region: env[`${prefix}_S3_REGION`] ?? "us-east-1",
+      forcePathStyle: parseBooleanEnv(pathStyle, env[pathStyle]) ?? false,
+      ...(endpoint ? { endpoint } : {}),
       ...(accessKeyId ? { accessKeyId } : {}),
       ...(secretAccessKey ? { secretAccessKey } : {}),
     };
-  };
-  const blockPrefix = values["target-block-prefix"] ?? env["TARGET_BLOCK_PREFIX"];
+    return { s3, databaseUrl: env[`${prefix}_DATABASE_URL`] ?? "" };
+  }
+  const blockPrefix = env.TARGET_BLOCK_PREFIX;
   const config: MigrationConfig = {
-    source: {
-      databaseUrl: values["source-database-url"] ?? env["UNIVERSER_DATABASE_URL"] ?? "",
-      s3: s3(
-        "UNIVERSER",
-        values["source-s3-endpoint"],
-        values["source-s3-region"],
-        values["source-s3-bucket"],
-        values["source-s3-path-style"],
-      ),
-    },
-    target: {
-      databaseUrl: values["target-database-url"] ?? env["TARGET_DATABASE_URL"] ?? "",
-      s3: s3(
-        "TARGET",
-        values["target-s3-endpoint"],
-        values["target-s3-region"],
-        values["target-s3-bucket"],
-        values["target-s3-path-style"],
-      ),
-      ...(blockPrefix ? { blockPrefix } : {}),
-    },
+    source: location("UNIVERSER"),
+    target: { ...location("TARGET"), ...(blockPrefix ? { blockPrefix } : {}) },
     unitIDs: values.unit ?? [],
-    concurrency: Number(values.concurrency ?? 4),
     dryRun: values["dry-run"] ?? false,
-    verifyReplay: values["verify-replay"] ?? false,
-    defaultCreatorID: values["default-creator"] ?? "universer-migration",
     manifestPath: values.manifest ?? "universer-migration-manifest.jsonl",
   };
-
-  return runMigration(config, (result, done, total) => {
-    const detail = result.status === "failed" ? ` – ${result.error}` : result.reason ? ` – ${result.reason}` : "";
-    const deleted = result.softDeleted ? " (in trash)" : "";
-    process.stdout.write(`[${done}/${total}] ${result.unitID} ${result.status}${deleted}${detail}\n`);
-  }).then((summary) => {
-    process.stdout.write(`\nUnits: ${summary.total}  ${JSON.stringify(summary.byStatus)}\n`);
-    if (summary.hardDeleted.length) {
-      process.stdout.write(`Permanently deleted in Universer, keep these IDs reserved: ${summary.hardDeleted.length}\n`);
-    }
-    process.stdout.write(`Manifest: ${config.manifestPath}\n`);
-    return summary.failed.length ? 1 : 0;
+  const summary = await runMigration(config, (result) => {
+    console.log(result.unitID, result.status, result.status === "failed" ? result.error : "");
   });
+  console.log(
+    `Units: ${summary.total}, failed: ${summary.failed}, reserved IDs: ${summary.reserved}. Manifest: ${config.manifestPath}`,
+  );
+  return summary.failed ? 1 : 0;
 }
 
 main().then(
-  (code) => process.exit(code),
+  (code) => {
+    process.exitCode = code;
+  },
   (error: unknown) => {
     process.stderr.write(`Migration stopped: ${error instanceof Error ? error.message : String(error)}\n`);
-    process.exit(2);
+    process.exitCode = 2;
   },
 );

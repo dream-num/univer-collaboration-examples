@@ -34,14 +34,7 @@ export interface MigrationConfig {
   };
   /** Migrate only these Units; all Units when empty. */
   readonly unitIDs: readonly string[];
-  /** Units migrated at the same time. */
-  readonly concurrency: number;
-  /** Read, rebuild and check the source without writing the target. */
   readonly dryRun: boolean;
-  /** Replay every migrated Unit to its head with the SDK runtime (storage read-back always runs). */
-  readonly verifyReplay: boolean;
-  /** Creator recorded when the Universer creator is empty (deployments without authentication). */
-  readonly defaultCreatorID: string;
   /** JSON Lines file, one line per Unit. */
   readonly manifestPath: string;
 }
@@ -55,10 +48,10 @@ export function validateConfig(config: MigrationConfig): void {
     if (!config.target.s3.bucket) throw new Error("Target bucket is required");
     validateS3Credentials("Target", config.target.s3);
   }
-  if (!Number.isSafeInteger(config.concurrency) || config.concurrency < 1) {
-    throw new Error("Concurrency must be a positive integer");
+  if (config.unitIDs.some((id) => !id.trim())) throw new Error("Unit ID must not be empty");
+  if (!config.dryRun && config.source.databaseUrl === config.target.databaseUrl) {
+    throw new Error("Use a separate empty target database");
   }
-  if (!config.defaultCreatorID) throw new Error("Default creator ID must not be empty");
 }
 
 function validateS3Credentials(side: string, s3: S3Location): void {

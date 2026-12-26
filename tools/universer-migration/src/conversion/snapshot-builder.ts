@@ -2,27 +2,39 @@
 // construct* functions (internal/biz/snapshot.go) so the result equals what Universer serves to clients.
 import type { IPdfMeta, ISheetBlock, ISnapshot, IWorkbookMeta, IWorksheetMeta } from "@univerjs/protocol";
 import { UniverType } from "@univerjs/protocol";
-import type { SourceUnitRow } from "../model.js";
-import type { MetaSnapshotRow, ResourceRow, WorkbookSnapshotRow, WorksheetRow } from "./universer-database.js";
+import type { SourceUnitRow } from "./rows.js";
+import type { MetaSnapshotRow, ResourceRow, WorkbookSnapshotRow, WorksheetRow } from "./rows.js";
 
 // `IResource` is not exported from the protocol entry.
 type IResource = IWorkbookMeta["resources"][number];
 
 const encoder = new TextEncoder();
 
-/** `jsonb` metadata columns hold the JSON text that the protocol carries as UTF-8 bytes. */
-export function encodeJson(value: unknown): Uint8Array {
-  return encoder.encode(JSON.stringify(value ?? {}));
+// Keep the JSONB text from PostgreSQL. Parsing and serializing in JS can round large integers.
+export function encodeJson(text: string): Uint8Array {
+  return encoder.encode(text);
 }
 
 /** Universer returns resources in query order; the snapshot keeps the order of the reference list. */
 export function orderResources(resourceIDs: readonly string[], rows: readonly ResourceRow[]): IResource[] {
   const byID = new Map(rows.map((row) => [row.resourceID, row]));
-  // A missing resource is skipped, as Universer does, so the result matches what clients load today.
-  return resourceIDs.flatMap((id) => {
+  return resourceIDs.map((id) => {
     const row = byID.get(id);
-    return row ? [{ id, name: row.name, data: row.data }] : [];
+    if (!row) throw new Error(`Missing resource ${id}`);
+    return { id, name: row.name, data: row.data };
   });
+}
+
+// SnapshotBizImpl.construct* takes the name and creator from the Unit even for historical revisions.
+function snapshotMeta(unit: SourceUnitRow, row: MetaSnapshotRow, resources: readonly ResourceRow[]) {
+  return {
+    unitID: unit.unitID,
+    rev: row.revision,
+    name: unit.name,
+    creator: unit.creator,
+    resources: orderResources(row.resourceIDs, resources),
+    originalMeta: encodeJson(row.originalMeta),
+  };
 }
 
 /** Sheet and Base: worksheets, block references and resources come from separate tables. */
@@ -32,7 +44,7 @@ export function buildWorkbookSnapshot(
   worksheets: readonly WorksheetRow[],
   resources: readonly ResourceRow[],
 ): ISnapshot {
-  const sheets: Record<string, IWorksheetMeta> = {};
+  const sheets: Record<string, IWorksheetMeta> = Object.create(null);
   for (const sheet of worksheets) {
     sheets[sheet.sheetID] = {
       id: sheet.sheetID,
@@ -52,18 +64,15 @@ export function buildWorkbookSnapshot(
     type: unit.type,
     rev: row.revision,
     workbook: {
-      unitID: unit.unitID,
-      rev: row.revision,
-      // Universer never stores the name or creator in snapshots; it fills them from the unit row.
-      name: unit.name,
-      creator: unit.creator,
+      ...snapshotMeta(unit, row, resources),
       sheetOrder: [...row.sheetOrder],
       sheets,
-      resources: orderResources(row.resourceIDs, resources),
       blockMeta: Object.fromEntries(
-        Object.entries(row.blockIDsBySheet).map(([sheetID, blocks]) => [sheetID, { sheetID, blocks: [...blocks] }]),
+        Object.entries(row.blockIDsBySheet).map(([sheetID, blocks]) => [
+          sheetID,
+          { sheetID, blocks: blocks.map(migratedBlockID) },
+        ]),
       ),
-      originalMeta: encodeJson(row.originalMeta),
     },
     doc: undefined,
     slide: undefined,
@@ -72,15 +81,12 @@ export function buildWorkbookSnapshot(
 }
 
 /** Doc, Slide and Board share one layout: resources plus one metadata document. */
-export function buildMetaSnapshot(unit: SourceUnitRow, row: MetaSnapshotRow, resources: readonly ResourceRow[]): ISnapshot {
-  const meta = {
-    unitID: unit.unitID,
-    rev: row.revision,
-    name: unit.name,
-    creator: unit.creator,
-    resources: orderResources(row.resourceIDs, resources),
-    originalMeta: encodeJson(row.originalMeta),
-  };
+export function buildMetaSnapshot(
+  unit: SourceUnitRow,
+  row: MetaSnapshotRow,
+  resources: readonly ResourceRow[],
+): ISnapshot {
+  const meta = snapshotMeta(unit, row, resources);
   const snapshot: ISnapshot = {
     unitID: unit.unitID,
     type: unit.type,
@@ -108,11 +114,11 @@ export function buildMetaSnapshot(unit: SourceUnitRow, row: MetaSnapshotRow, res
  * identity fields are filled from the unit row.
  */
 export function buildPdfSnapshot(unit: SourceUnitRow, row: MetaSnapshotRow): ISnapshot {
-  const stored = row.originalMeta;
+  const stored: unknown = JSON.parse(row.originalMeta);
   const meta: IPdfMeta =
     stored && typeof stored === "object" && !Array.isArray(stored)
       ? pdfMetaFromProtoJson(stored as Record<string, unknown>)
-      : { unitID: "", rev: 0, name: "", creator: "", originalMeta: encodeJson(stored) };
+      : { unitID: "", rev: 0, name: "", creator: "", originalMeta: encodeJson(row.originalMeta) };
   return {
     unitID: unit.unitID,
     type: unit.type,
@@ -139,14 +145,21 @@ function pdfMetaFromProtoJson(json: Record<string, unknown>): IPdfMeta {
     name: typeof json["name"] === "string" ? json["name"] : "",
     creator: typeof json["creator"] === "string" ? json["creator"] : "",
     rev: typeof rev === "number" ? rev : 0,
-    originalMeta: typeof originalMeta === "string" ? new Uint8Array(Buffer.from(originalMeta, "base64")) : new Uint8Array(),
+    originalMeta:
+      typeof originalMeta === "string" ? new Uint8Array(Buffer.from(originalMeta, "base64")) : new Uint8Array(),
   } as IPdfMeta;
+}
+
+// SDK-generated block IDs are content hashes. Use a distinct namespace for Universer IDs
+// in both the workbook references and the stored objects.
+export function migratedBlockID(id: string): string {
+  return `universer${id}`;
 }
 
 /** A Sheet block whose content is the cell-matrix JSON text, as Universer stores it. */
 export function buildSheetBlock(blockID: string, startRow: number, endRow: number, content: Uint8Array): ISheetBlock {
   return {
-    id: blockID,
+    id: migratedBlockID(blockID),
     startRow,
     endRow,
     // Universer treats an empty object as `{}` (biz/workbook.go MGetSheetBlock).

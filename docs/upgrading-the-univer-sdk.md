@@ -68,7 +68,7 @@ Then regenerate the lockfile and verify:
 ```sh
 pnpm install --no-frozen-lockfile
 pnpm install --frozen-lockfile   # the CI scenario must pass
-pnpm build && pnpm typecheck
+pnpm build && pnpm typecheck && pnpm test
 ```
 
 Run the examples you touch and smoke-test them in a real browser before
@@ -85,7 +85,7 @@ naturally on the next re-resolution.
 
 ### 4. After upstream promotes the release to the public registry
 
-1. Confirm every `@univerjs` / `@univerjs-pro` package used by the examples is
+1. Confirm every `@univerjs` / `@univerjs-pro` package used by the examples and tools is
    on the public registry (`npm view <pkg>@<version>`).
 2. If step 2 pinned insiders builds (`-insiders.` versions) rather than the
    final version number, move the pins to the released version first. Then
@@ -101,7 +101,7 @@ naturally on the next re-resolution.
    promoted tarballs are bit-identical. (Recorded tarball URLs, if any, already
    point at the public registry and stay valid.) When the pins moved from
    insiders builds to the release, review the lockfile diff as for any upgrade.
-4. `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, then
+4. `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm test`, then
    commit and push.
 
 ### 5. Merge

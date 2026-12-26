@@ -1,18 +1,18 @@
-// Unit tests for conversion rules, block ID prefixing, S3 config, verification and idempotency.
-import type { IDatabaseAdapter } from "@univerjs-pro/collaboration-service";
 import { UniverType } from "@univerjs/protocol";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { parseBooleanEnv, validateConfig, type MigrationConfig } from "../src/config.js";
-import type { SourceUnit, SourceUnitRow } from "../src/model.js";
-import { UnitMigrator } from "../src/pipeline/migrate-unit.js";
+import type { SourceUnitRow } from "../src/conversion/rows.js";
 import { createS3Client } from "../src/s3.js";
-import { assertContiguous, toChangesetRecord } from "../src/source/changeset-converter.js";
-import { collectFileIDs } from "../src/source/file-references.js";
-import { buildPdfSnapshot, buildSheetBlock, buildWorkbookSnapshot, orderResources } from "../src/source/snapshot-builder.js";
-import type { ChangesetRow } from "../src/source/universer-database.js";
-import type { UnitReader } from "../src/source/unit-reader.js";
-import { migratedBlockID, prefixSnapshotBlocks, type TargetStore, type TargetUnitState } from "../src/target/target-store.js";
-import { MigrationVerifier } from "../src/verify/verifier.js";
+import { assertContiguous, toChangesetRecord } from "../src/conversion/changeset-converter.js";
+import { collectFileIDs } from "../src/conversion/file-references.js";
+import {
+  buildPdfSnapshot,
+  buildSheetBlock,
+  buildWorkbookSnapshot,
+  orderResources,
+} from "../src/conversion/snapshot-builder.js";
+import type { ChangesetRow } from "../src/conversion/rows.js";
+import { convertUnit, type UnitRows } from "../src/conversion/unit.js";
 
 const decoder = new TextDecoder();
 
@@ -31,7 +31,6 @@ const unit: SourceUnitRow = {
 function changesetRow(overrides: Partial<ChangesetRow> = {}): ChangesetRow {
   return {
     revision: 3,
-    baseRev: 1,
     type: UniverType.UNIVER_SHEET,
     userID: "bob",
     mutations: [{ id: "sheet.mutation.set-range-values", data: '{"cellValue":{}}' }],
@@ -76,17 +75,19 @@ describe("assertContiguous", () => {
   });
 
   it("rejects a gap", () => {
-    expect(() => assertContiguous([changesetRow({ revision: 2 }), changesetRow({ revision: 4 })], 2)).toThrow(/expected revision 3/);
+    expect(() => assertContiguous([changesetRow({ revision: 2 }), changesetRow({ revision: 4 })], 2)).toThrow(
+      /expected revision 3/,
+    );
   });
 });
 
 describe("snapshot builder", () => {
-  it("keeps the order of the resource references and skips missing resources", () => {
+  it("keeps the order of the resource references", () => {
     const resources = orderResources(
-      ["r2", "missing", "r1"],
+      ["r2", "r1"],
       [
-        { resourceID: "r1", name: "A", data: "1" },
-        { resourceID: "r2", name: "B", data: "" },
+        { fileID: "", resourceID: "r1", name: "A", data: "1" },
+        { fileID: "", resourceID: "r2", name: "B", data: "" },
       ],
     );
     expect(resources).toEqual([
@@ -104,19 +105,26 @@ describe("snapshot builder", () => {
         sheetOrder: ["sheet-1"],
         blockIDsBySheet: { "sheet-1": ["b1"] },
         resourceIDs: [],
-        originalMeta: { locale: "zhCN" },
+        originalMeta: JSON.stringify({ locale: "zhCN" }),
       },
-      [{ sheetID: "sheet-1", type: 0, name: "Sheet1", rowCount: 10, columnCount: 5, originalMeta: {} }],
+      [{ sheetID: "sheet-1", type: 0, name: "Sheet1", rowCount: 10, columnCount: 5, originalMeta: "{}" }],
       [],
     );
     expect(snapshot.workbook?.name).toBe("Ledger");
     expect(snapshot.workbook?.creator).toBe("alice");
-    expect(snapshot.workbook?.blockMeta).toEqual({ "sheet-1": { sheetID: "sheet-1", blocks: ["b1"] } });
+    expect(snapshot.workbook?.blockMeta).toEqual({ "sheet-1": { sheetID: "sheet-1", blocks: ["universerb1"] } });
     expect(JSON.parse(decoder.decode(snapshot.workbook?.originalMeta))).toEqual({ locale: "zhCN" });
   });
 
   it("fails when a sheet in the order has no worksheet row", () => {
-    const row = { revision: 1, snapshotID: "s", sheetOrder: ["gone"], blockIDsBySheet: {}, resourceIDs: [], originalMeta: {} };
+    const row = {
+      revision: 1,
+      snapshotID: "s",
+      sheetOrder: ["gone"],
+      blockIDsBySheet: {},
+      resourceIDs: [],
+      originalMeta: "{}",
+    };
     expect(() => buildWorkbookSnapshot(unit, row, [], [])).toThrow(/no worksheet rows/);
   });
 
@@ -125,7 +133,11 @@ describe("snapshot builder", () => {
     const snapshot = buildPdfSnapshot(pdfUnit, {
       revision: 1,
       resourceIDs: [],
-      originalMeta: { rev: 1, unitID: "unit-1", originalMeta: Buffer.from('{"a":1}').toString("base64") },
+      originalMeta: JSON.stringify({
+        rev: 1,
+        unitID: "unit-1",
+        originalMeta: Buffer.from('{"a":1}').toString("base64"),
+      }),
     });
     expect(decoder.decode(snapshot.pdf?.originalMeta)).toBe('{"a":1}');
     expect(snapshot.pdf?.name).toBe("Ledger");
@@ -137,6 +149,18 @@ describe("snapshot builder", () => {
 });
 
 describe("collectFileIDs", () => {
+  it("ignores user-defined FileId keys in mutation data", () => {
+    const data = JSON.stringify({ cellValue: { 0: { 0: { custom: { customerFileId: "invoice-42" } } } } });
+    const record = toChangesetRecord(
+      unit.unitID,
+      unit.type,
+      changesetRow({
+        mutations: [{ id: "sheet.mutation.set-range-values", data }],
+      }),
+    );
+    expect(collectFileIDs([], [record])).toEqual([]);
+  });
+
   it("finds imported images in resources and mutations, and PDF file fields", () => {
     const drawing = JSON.stringify({ s1: { data: { d1: { imageSourceType: "UUID", source: "file-1" } } } });
     const inline = JSON.stringify({ d2: { imageSourceType: "URL", source: "data:image/png;base64,AAAA" } });
@@ -154,7 +178,10 @@ describe("collectFileIDs", () => {
             sheetOrder: [],
             sheets: {},
             blockMeta: {},
-            resources: [{ name: "SHEET_DRAWING_PLUGIN", data: drawing }, { name: "OTHER", data: inline }],
+            resources: [
+              { name: "SHEET_DRAWING_PLUGIN", data: drawing },
+              { name: "OTHER", data: inline },
+            ],
             originalMeta: new Uint8Array(),
           },
           doc: undefined,
@@ -169,7 +196,14 @@ describe("collectFileIDs", () => {
           doc: undefined,
           slide: undefined,
           board: undefined,
-          pdf: { unitID: "p", rev: 1, name: "", creator: "", sourcePdfFileId: "file-3", originalMeta: new Uint8Array() },
+          pdf: {
+            unitID: "p",
+            rev: 1,
+            name: "",
+            creator: "",
+            sourcePdfFileId: "file-3",
+            originalMeta: new Uint8Array(),
+          },
         },
       ],
       [
@@ -180,363 +214,17 @@ describe("collectFileIDs", () => {
           revision: 2,
           userID: "",
           memberID: "",
-          mutations: [{ id: "sheet.mutation.set-drawing-apply", data: JSON.stringify({ op: { imageSourceType: "UUID", source: "file-2" } }) }],
+          mutations: [
+            {
+              id: "sheet.mutation.set-drawing-apply",
+              data: JSON.stringify({ op: { imageSourceType: "UUID", source: "file-2" } }),
+            },
+          ],
           metadata: {},
         },
       ],
     );
     expect(ids).toEqual(["file-1", "file-2", "file-3"]);
-  });
-});
-
-describe("prefixSnapshotBlocks", () => {
-  const block = (id: string, text: string) => buildSheetBlock(id, 0, 9, new TextEncoder().encode(text));
-  const snapshotWith = (rev: number, ids: string[]) => ({
-    unitID: "u",
-    type: UniverType.UNIVER_SHEET,
-    rev,
-    workbook: {
-      unitID: "u",
-      rev,
-      name: "",
-      creator: "",
-      sheetOrder: ["s"],
-      sheets: {},
-      resources: [],
-      blockMeta: { s: { sheetID: "s", blocks: ids } },
-      originalMeta: new Uint8Array(),
-    },
-    doc: undefined,
-    slide: undefined,
-    board: undefined,
-  });
-
-  it("prefixes blockMeta and sheetBlocks with universer without mutating the source", () => {
-    const source = {
-      snapshot: snapshotWith(1, ["2117170344111415313", "2117170344111415314"]),
-      sheetBlocks: [block("2117170344111415313", "a"), block("2117170344111415314", "b")],
-    };
-    const prefixed = prefixSnapshotBlocks(source);
-    expect(migratedBlockID("2117170344111415313")).toBe("universer2117170344111415313");
-    expect(prefixed.snapshot.workbook?.blockMeta["s"]?.blocks).toEqual([
-      "universer2117170344111415313",
-      "universer2117170344111415314",
-    ]);
-    expect(prefixed.sheetBlocks.map((b) => b.id)).toEqual([
-      "universer2117170344111415313",
-      "universer2117170344111415314",
-    ]);
-    expect(source.snapshot.workbook?.blockMeta["s"]?.blocks).toEqual(["2117170344111415313", "2117170344111415314"]);
-  });
-});
-
-describe("MigrationVerifier", () => {
-  const enc = new TextEncoder();
-
-  function makeAdapterMock(overrides: Partial<Record<keyof IDatabaseAdapter, unknown>> = {}): IDatabaseAdapter {
-    const snap1 = {
-      unitID: "u1",
-      type: UniverType.UNIVER_SHEET,
-      rev: 1,
-      workbook: {
-        unitID: "u1",
-        rev: 1,
-        name: "T",
-        creator: "alice",
-        sheetOrder: ["s1"],
-        sheets: {},
-        resources: [],
-        blockMeta: { s1: { sheetID: "s1", blocks: ["universer1"] } },
-        originalMeta: enc.encode("{}"),
-      },
-      doc: undefined,
-      slide: undefined,
-      board: undefined,
-    };
-    const snap50 = {
-      ...snap1,
-      rev: 50,
-      workbook: {
-        ...snap1.workbook,
-        rev: 50,
-        blockMeta: { s1: { sheetID: "s1", blocks: ["universer2"] } },
-      },
-    };
-    return {
-      getUnit: vi.fn(async () => ({ unitID: "u1", type: UniverType.UNIVER_SHEET, headRevision: 51 })),
-      getChangesets: vi.fn(async (_ctx, _id, range: { from: number }) =>
-        Array.from({ length: 51 - range.from }, (_, i) => ({
-          unitID: "u1",
-          type: UniverType.UNIVER_SHEET,
-          baseRev: range.from + i,
-          revision: range.from + 1 + i,
-          userID: "alice",
-          memberID: "",
-          mutations: [],
-          metadata: {},
-        })),
-      ),
-      getSnapshot: vi.fn(async (_ctx, _id, options?: { revision?: number }) => {
-        if (options?.revision === 1) return snap1;
-        if (options?.revision === 50 || options?.revision === undefined) return snap50;
-        return null;
-      }),
-      getSheetBlock: vi.fn(async (_ctx, _id, blockID: string) => ({
-        id: blockID,
-        startRow: 0,
-        endRow: 9,
-        data: enc.encode("{}"),
-      })),
-      ...overrides,
-    } as unknown as IDatabaseAdapter;
-  }
-
-  it("verifies unit, all written changesets, historical snapshots and S3 blocks", async () => {
-    const adapter = makeAdapterMock();
-    const verifier = new MigrationVerifier(adapter, false);
-    await expect(
-      verifier.verifyStorage({
-        unitID: "u1",
-        expectedType: UniverType.UNIVER_SHEET,
-        expectedHead: 51,
-        changesetsFrom: 1,
-        snapshotRevisions: [1, 50],
-      }),
-    ).resolves.toBeUndefined();
-    expect(adapter.getSheetBlock).toHaveBeenCalledWith(expect.anything(), "u1", "universer1");
-    expect(adapter.getSheetBlock).toHaveBeenCalledWith(expect.anything(), "u1", "universer2");
-    await verifier.dispose();
-  });
-
-  it("fails storage verification when a historical block is missing", async () => {
-    const adapter = makeAdapterMock({
-      getSheetBlock: vi.fn(async (_ctx, _id, blockID: string) =>
-        blockID === "universer1" ? null : { id: blockID, startRow: 0, endRow: 9, data: enc.encode("{}") },
-      ),
-    });
-    const verifier = new MigrationVerifier(adapter, false);
-    await expect(
-      verifier.verifyStorage({
-        unitID: "u1",
-        expectedType: UniverType.UNIVER_SHEET,
-        expectedHead: 51,
-        changesetsFrom: 1,
-        snapshotRevisions: [1, 50],
-      }),
-    ).rejects.toThrow(/missing block universer1/);
-    await verifier.dispose();
-  });
-
-  it("fails storage verification when target changesets have a gap", async () => {
-    const adapter = makeAdapterMock({
-      getUnit: vi.fn(async () => ({ unitID: "u1", type: UniverType.UNIVER_SHEET, headRevision: 3 })),
-      getChangesets: vi.fn(async () => [
-        { unitID: "u1", type: UniverType.UNIVER_SHEET, baseRev: 1, revision: 2, userID: "a", memberID: "", mutations: [], metadata: {} },
-        { unitID: "u1", type: UniverType.UNIVER_SHEET, baseRev: 3, revision: 4, userID: "a", memberID: "", mutations: [], metadata: {} },
-      ]),
-    });
-    const verifier = new MigrationVerifier(adapter, false);
-    await expect(
-      verifier.verifyStorage({
-        unitID: "u1",
-        expectedType: UniverType.UNIVER_SHEET,
-        expectedHead: 3,
-        changesetsFrom: 1,
-        snapshotRevisions: [1],
-      }),
-    ).rejects.toThrow(/expected 3/);
-    await verifier.dispose();
-  });
-
-  it("rejects verifyReplay when replay verification is disabled", async () => {
-    const verifier = new MigrationVerifier(makeAdapterMock(), false);
-    await expect(verifier.verifyReplay("u1", 1)).rejects.toThrow(/not enabled/);
-    await verifier.dispose();
-  });
-});
-
-describe("UnitMigrator verification and soft-delete idempotency", () => {
-  function makeSource(deletedAtMs: number | null, headRevision = 1): SourceUnit {
-    const row: SourceUnitRow = { ...unit, type: UniverType.UNIVER_DOC, deletedAtMs };
-    return {
-      unit: row,
-      snapshots: [
-        {
-          snapshot: {
-            unitID: row.unitID,
-            type: UniverType.UNIVER_DOC,
-            rev: 1,
-            workbook: undefined,
-            doc: { unitID: row.unitID, rev: 1, name: row.name, creator: row.creator, resources: [], originalMeta: new Uint8Array() },
-            slide: undefined,
-            board: undefined,
-          },
-          sheetBlocks: [],
-        },
-      ],
-      changesets: [],
-      headRevision,
-      comments: [],
-      files: [],
-      missingFileIDs: [],
-    };
-  }
-
-  function makeMocks(state: TargetUnitState | null, replayEnabled = false) {
-    const target = {
-      getUnitState: vi.fn(async () => state),
-      createUnit: vi.fn(async () => undefined),
-      appendChangesets: vi.fn(async () => undefined),
-      saveSnapshot: vi.fn(async () => undefined),
-      insertComments: vi.fn(async () => 0),
-      registerFiles: vi.fn(async () => 0),
-      setSoftDeleted: vi.fn(async () => undefined),
-      markReplayVerified: vi.fn(async () => undefined),
-    };
-    const verifier = {
-      replayEnabled,
-      verifyStorage: vi.fn(async () => undefined),
-      verifyReplay: vi.fn(async () => ({ fromRevision: 1, headRevision: 1 })),
-    };
-    return { target, verifier };
-  }
-
-  it("runs storage verification by default without replay verification on a new Unit", async () => {
-    const source = makeSource(null);
-    const { target, verifier } = makeMocks(null, false);
-    const migrator = new UnitMigrator({
-      reader: { read: vi.fn(async () => source) } as unknown as UnitReader,
-      target: target as unknown as TargetStore,
-      verifier: verifier as unknown as MigrationVerifier,
-      defaultCreatorID: "universer-migration",
-    });
-
-    const result = await migrator.migrate(source.unit);
-    expect(result.status).toBe("migrated");
-    expect(result.verified).toBeUndefined();
-    expect(verifier.verifyStorage).toHaveBeenCalledTimes(1);
-    expect(verifier.verifyReplay).not.toHaveBeenCalled();
-    expect(target.markReplayVerified).not.toHaveBeenCalled();
-  });
-
-  it("runs replay verification and records verifiedHead when --verify-replay is enabled", async () => {
-    const source = makeSource(null);
-    const { target, verifier } = makeMocks(null, true);
-    const migrator = new UnitMigrator({
-      reader: { read: vi.fn(async () => source) } as unknown as UnitReader,
-      target: target as unknown as TargetStore,
-      verifier: verifier as unknown as MigrationVerifier,
-      defaultCreatorID: "universer-migration",
-    });
-
-    const result = await migrator.migrate(source.unit);
-    expect(result.status).toBe("migrated");
-    expect(result.verified).toBe(true);
-    expect(verifier.verifyStorage).toHaveBeenCalledTimes(1);
-    expect(verifier.verifyReplay).toHaveBeenCalledWith(source.unit.unitID, 1);
-    expect(target.markReplayVerified).toHaveBeenCalledWith(source.unit.unitID, 1);
-  });
-
-  it("backfills replay verification on an already-migrated soft-deleted Unit and restores trash state on failure", async () => {
-    const source = makeSource(1_700_000_000_000);
-    const { target, verifier } = makeMocks(
-      {
-        headRevision: 1,
-        deletedStatus: "soft",
-        deletedAtMs: 1_700_000_000_000,
-        snapshotRevision: 1,
-        verifiedHead: null,
-      },
-      true,
-    );
-    verifier.verifyReplay.mockRejectedValueOnce(new Error("replay boom"));
-    const migrator = new UnitMigrator({
-      reader: { read: vi.fn(async () => source) } as unknown as UnitReader,
-      target: target as unknown as TargetStore,
-      verifier: verifier as unknown as MigrationVerifier,
-      defaultCreatorID: "universer-migration",
-    });
-
-    const result = await migrator.migrate(source.unit);
-    expect(result.status).toBe("failed");
-    expect(result.error).toContain("replay boom");
-    expect(target.setSoftDeleted).toHaveBeenNthCalledWith(1, source.unit.unitID, null);
-    expect(target.setSoftDeleted).toHaveBeenNthCalledWith(2, source.unit.unitID, 1_700_000_000_000);
-    expect(target.markReplayVerified).not.toHaveBeenCalled();
-  });
-
-  it("skips replay and writes zero updates when verifiedHead already matches", async () => {
-    const source = makeSource(1_700_000_000_000);
-    const { target, verifier } = makeMocks(
-      {
-        headRevision: 1,
-        deletedStatus: "soft",
-        deletedAtMs: 1_700_000_000_000,
-        snapshotRevision: 1,
-        verifiedHead: 1,
-      },
-      true,
-    );
-    const migrator = new UnitMigrator({
-      reader: { read: vi.fn(async () => source) } as unknown as UnitReader,
-      target: target as unknown as TargetStore,
-      verifier: verifier as unknown as MigrationVerifier,
-      defaultCreatorID: "universer-migration",
-    });
-
-    const result = await migrator.migrate(source.unit);
-    expect(result.status).toBe("up-to-date");
-    expect(result.verified).toBe(true);
-    expect(target.setSoftDeleted).not.toHaveBeenCalled();
-    expect(verifier.verifyStorage).not.toHaveBeenCalled();
-    expect(verifier.verifyReplay).not.toHaveBeenCalled();
-  });
-
-  it("performs zero writes when a soft-deleted Unit is already up-to-date", async () => {
-    const source = makeSource(1_700_000_000_000);
-    const { target, verifier } = makeMocks({
-      headRevision: 1,
-      deletedStatus: "soft",
-      deletedAtMs: 1_700_000_000_000,
-      snapshotRevision: 1,
-      verifiedHead: null,
-    });
-    const migrator = new UnitMigrator({
-      reader: { read: vi.fn(async () => source) } as unknown as UnitReader,
-      target: target as unknown as TargetStore,
-      verifier: verifier as unknown as MigrationVerifier,
-      defaultCreatorID: "universer-migration",
-    });
-
-    const result = await migrator.migrate(source.unit);
-    expect(result.status).toBe("up-to-date");
-    expect(result.softDeleted).toBe(true);
-    expect(target.setSoftDeleted).not.toHaveBeenCalled();
-    expect(verifier.verifyStorage).not.toHaveBeenCalled();
-    expect(verifier.verifyReplay).not.toHaveBeenCalled();
-  });
-
-  it("updates deleted state once and reports resumed when a Unit is restored without new revisions", async () => {
-    const source = makeSource(null);
-    const { target, verifier } = makeMocks({
-      headRevision: 1,
-      deletedStatus: "soft",
-      deletedAtMs: 1_700_000_000_000,
-      snapshotRevision: 1,
-      verifiedHead: null,
-    });
-    const migrator = new UnitMigrator({
-      reader: { read: vi.fn(async () => source) } as unknown as UnitReader,
-      target: target as unknown as TargetStore,
-      verifier: verifier as unknown as MigrationVerifier,
-      defaultCreatorID: "universer-migration",
-    });
-
-    const result = await migrator.migrate(source.unit);
-    expect(result.status).toBe("resumed");
-    expect(result.softDeleted).toBe(false);
-    expect(target.setSoftDeleted).toHaveBeenCalledTimes(1);
-    expect(target.setSoftDeleted).toHaveBeenCalledWith(source.unit.unitID, null);
   });
 });
 
@@ -562,13 +250,12 @@ describe("S3 configuration", () => {
         s3: { region: "us-east-1", bucket: "collab", forcePathStyle: false },
       },
       unitIDs: [],
-      concurrency: 4,
       dryRun: false,
-      verifyReplay: false,
-      defaultCreatorID: "universer-migration",
       manifestPath: "manifest.jsonl",
     };
-    expect(() => validateConfig(baseConfig)).toThrow(/Source S3 access key ID and secret access key must be set together/);
+    expect(() => validateConfig(baseConfig)).toThrow(
+      /Source S3 access key ID and secret access key must be set together/,
+    );
   });
 
   it("applies forcePathStyle and WHEN_REQUIRED checksums on S3Client", async () => {
@@ -588,5 +275,135 @@ describe("S3 configuration", () => {
       virtualHosted.destroy();
       pathStyle.destroy();
     }
+  });
+});
+
+describe("Universer 1.7.0 storage branches", () => {
+  const sheet: UnitRows = {
+    unit,
+    snapshots: [
+      {
+        row: {
+          revision: 1,
+          snapshotID: "s",
+          sheetOrder: ["one"],
+          blockIDsBySheet: { one: ["b"] },
+          resourceIDs: ["r"],
+          originalMeta: "{}",
+        },
+        worksheets: [{ sheetID: "one", type: 0, name: "one", rowCount: 10, columnCount: 4, originalMeta: "{}" }],
+      },
+    ],
+    resources: [{ resourceID: "r", name: "drawings", fileID: "", data: "inline" }],
+    blocks: [{ blockID: "b", fileID: "", startRow: 0, endRow: 9, rows: '{"cell":42}' }],
+    changesets: [],
+    comments: [],
+  };
+  const external = {
+    ...sheet,
+    blocks: [{ ...sheet.blocks[0]!, fileID: "block-file", rows: "{}" }],
+    resources: [{ ...sheet.resources[0]!, fileID: "resource-file", data: "" }],
+  };
+  const bodies = new Map([
+    ["resource-file", new TextEncoder().encode("文".repeat(100_000))],
+    ["block-file", new TextEncoder().encode('{"cell":43}')],
+  ]);
+
+  it.each([UniverType.UNIVER_SHEET, UniverType.UNIVER_BASE])(
+    "converts inline and external workbook data for %s",
+    (type) => {
+      const inline = convertUnit({ ...sheet, unit: { ...unit, type } }, new Map());
+      expect(inline.snapshots[0]?.workbook?.resources[0]?.data).toBe("inline");
+      expect(decoder.decode(inline.blocks[0]?.data)).toBe('{"cell":42}');
+      const stored = convertUnit({ ...external, unit: { ...unit, type } }, bodies);
+      expect(stored.snapshots[0]?.workbook?.resources[0]?.data).toBe("文".repeat(100_000));
+      expect(decoder.decode(stored.blocks[0]?.data)).toBe('{"cell":43}');
+      expect(stored.blocks[0]?.id).toBe("universerb");
+      expect(stored.snapshots[0]?.workbook?.blockMeta["one"]?.blocks).toEqual(["universerb"]);
+      expect(sheet.blocks[0]?.blockID).toBe("b");
+    },
+  );
+
+  it("rejects missing relations instead of silently substituting empty data", () => {
+    expect(() => convertUnit({ ...sheet, resources: [] }, bodies)).toThrow("Missing resource r");
+    expect(() => convertUnit({ ...sheet, blocks: [] }, bodies)).toThrow("missing block universerb");
+    expect(() => convertUnit(external, new Map())).toThrow("Resource r references missing file resource-file");
+    expect(() => convertUnit({ ...sheet, blocks: external.blocks }, new Map())).toThrow(
+      "Block b references missing file block-file",
+    );
+  });
+
+  it("preserves JSONB integers beyond JavaScript’s safe range and applies the creator fallback", () => {
+    const rows = '{"0":{"0":{"v":9007199254740993}}}';
+    const plan = convertUnit(
+      { ...sheet, unit: { ...unit, creator: "" }, blocks: [{ ...sheet.blocks[0]!, rows }] },
+      bodies,
+    );
+    expect(decoder.decode(plan.blocks[0]!.data)).toBe(rows);
+    expect(plan.record.creatorID).toBe("universer-migration");
+    expect(plan.record.metadata).toMatchObject({ migratedFrom: { creator: "" } });
+  });
+
+  it("rejects duplicate SDK submission IDs before writing", () => {
+    expect(() =>
+      convertUnit({ ...sheet, changesets: [changesetRow({ revision: 2 }), changesetRow()] }, bodies),
+    ).toThrow("Duplicate submission");
+  });
+
+  it("requires revision 1 and changesets reaching every stored snapshot", () => {
+    const second = { ...sheet.snapshots[0]!, row: { ...sheet.snapshots[0]!.row, revision: 2 } };
+    expect(() => convertUnit({ ...sheet, snapshots: [second] }, bodies)).toThrow("revision 1");
+    expect(() => convertUnit({ ...sheet, snapshots: [...sheet.snapshots, second] }, bodies)).toThrow(
+      "exceeds changeset head",
+    );
+  });
+
+  it.each([
+    [UniverType.UNIVER_DOC, "doc"],
+    [UniverType.UNIVER_SLIDE, "slide"],
+    [UniverType.UNIVER_BOARD, "board"],
+  ] as const)("reads external resources for %s", (type, field) => {
+    const source = convertUnit(
+      {
+        ...external,
+        unit: { ...unit, type },
+        blocks: [],
+        snapshots: [{ row: { revision: 1, resourceIDs: ["r"], originalMeta: "{}" }, worksheets: [] }],
+      },
+      bodies,
+    );
+    expect(source.snapshots[0]?.[field]?.resources[0]?.data).toBe("文".repeat(100_000));
+  });
+
+  it("registers PDF assets as well as top-level file references", () => {
+    const snapshot = buildPdfSnapshot(
+      { ...unit, type: UniverType.UNIVER_PDF },
+      {
+        revision: 1,
+        resourceIDs: [],
+        originalMeta: JSON.stringify({ modelJsonFileId: "model", assets: [{ fileId: "asset" }] }),
+      },
+    );
+    expect(collectFileIDs([snapshot], [])).toEqual(["asset", "model"]);
+  });
+
+  it("takes the root's solved status and refuses orphan replies", () => {
+    const root = {
+      threadID: "r",
+      replyID: "r",
+      content: "hello",
+      userID: "u",
+      mention: ["v"],
+      solved: 1,
+      createdAtMs: 11,
+      updatedAtMs: 12,
+    };
+    const reply = { ...root, replyID: "reply", solved: 0 };
+    expect(convertUnit({ ...sheet, comments: [reply, root] }, bodies).comments[0]).toMatchObject({
+      solved: 1,
+      mentions: ["v"],
+      updatedAtMs: 12,
+    });
+    expect(() => convertUnit({ ...sheet, comments: [reply] }, bodies)).toThrow("no root");
   });
 });
