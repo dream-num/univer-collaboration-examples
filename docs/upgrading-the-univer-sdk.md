@@ -10,7 +10,7 @@
 The branch policy in [AGENTS.md](../AGENTS.md) applies: `main` depends only on
 the publicly released SDK, changes that need an unreleased SDK wait on the
 `<version>-next` branch named after the currently published version, and each
-example and tool pins exact SDK versions in its `package.json`.
+example's `package.json` pins exact SDK versions.
 
 ## Which path
 
@@ -45,27 +45,12 @@ For an upgrade to an already public version use any short-lived branch name.
 ### 2. Bump the SDK pins
 
 - Move every `@univerjs` / `@univerjs-pro` dependency in all
-  `examples/*/package.json` and `tools/*/package.json` to the exact new version.
-  Independently versioned packages (native bindings such as
-  `engine-formula-rust-binding` and `exchange-node-binding`, plus
-  `@univerjs/icons`) keep their own versions and are only bumped when upstream
-  changes them.
+  `examples/*/package.json` to the exact new version. Independently versioned
+  packages (native bindings such as `engine-formula-rust-binding` and
+  `exchange-node-binding`, plus `@univerjs/icons`) keep their own versions and
+  are only bumped when upstream changes them.
 - Update the `packageExtensions` entries in `pnpm-workspace.yaml` to the same
   version.
-
-The [Universer migration tool](../tools/universer-migration/README.md) supports one
-version pair and writes directly to SDK storage. For each upgrade, compare the
-source queries, target SQL, schema versions, MessagePack payloads and object keys
-with the new implementations.
-
-1. Use a disposable PostgreSQL database and MinIO bucket. Set
-   `MIGRATION_TEST_DATABASE_URL`, `MIGRATION_TEST_S3_ENDPOINT`,
-   `MIGRATION_TEST_S3_BUCKET` and AWS SDK credentials. Run `pnpm test` in
-   `tools/universer-migration`. Default CI skips the storage tests, which leave
-   fixture data behind.
-2. Migrate a copy of upgraded source data and read it back with the new adapters.
-3. Update the supported versions in the CLI and both migration guides together
-   with the verified implementation.
 
 ### 3. If the release is not on the public registry yet
 
@@ -82,7 +67,7 @@ Then regenerate the lockfile and verify:
 ```sh
 pnpm install --no-frozen-lockfile
 pnpm install --frozen-lockfile   # the CI scenario must pass
-pnpm build && pnpm typecheck && pnpm test
+pnpm build && pnpm typecheck
 ```
 
 Run the examples you touch and smoke-test them in a real browser before
@@ -99,7 +84,7 @@ naturally on the next re-resolution.
 
 ### 4. After upstream promotes the release to the public registry
 
-1. Confirm every `@univerjs` / `@univerjs-pro` package used by the examples and tools is
+1. Confirm every `@univerjs` / `@univerjs-pro` package used by the examples is
    on the public registry (`npm view <pkg>@<version>`).
 2. If step 2 pinned insiders builds (`-insiders.` versions) rather than the
    final version number, move the pins to the released version first. Then
@@ -115,7 +100,7 @@ naturally on the next re-resolution.
    promoted tarballs are bit-identical. (Recorded tarball URLs, if any, already
    point at the public registry and stay valid.) When the pins moved from
    insiders builds to the release, review the lockfile diff as for any upgrade.
-4. `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm test`, then
+4. `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, then
    commit and push.
 
 ### 5. Merge
