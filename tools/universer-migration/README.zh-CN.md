@@ -1,30 +1,48 @@
-# 从 Universer 1.7.0 离线迁移到 Collaboration SDK 1.7.0
+# Universer 数据迁移
 
 [English](./README.md) | 简体中文
 
-本工具直接读取 Universer 的 PostgreSQL 和 S3，写入 Collaboration SDK 的 PostgreSQL + S3 存储。
-只支持这两个版本、未加密的源数据和单对象文件。迁移期间两端都要停写，无需启动服务或提供服务令牌。
+从 Universer 切换到 Univer Collaboration SDK 时，可以用这个工具迁移已有文档和编辑历史。
+直接使用 SDK 的新项目无需迁移。
 
-工具迁移 Sheet、Base、Doc、Slide、Board 和 PDF 的快照、编辑记录、未删除评论、引用文件和回收站状态。
-权限、协作者、历史索引和未引用文件不在迁移范围内。上线前请配置访问权限。
+工具直接读写 PostgreSQL 和 S3 兼容存储，源端只需授予读取权限。
+迁移期间两端都要停写，无需启动协同服务或提供服务令牌。
 
-## 迁移前
+## 适用范围
 
-1. 完成 Universer 1.7.0 的数据库升级和正在执行的永久删除任务。停止写入，备份数据库和存储桶，
-   给迁移账号授予源库和源桶的只读权限。
-2. 准备一个空的目标数据库和独立的 Sheet 块存储桶。账号需要在目标数据库中创建
-   `collaboration` schema 和表的权限，以及数据库和目标对象的读写权限。
-   目标桶必须支持条件写入 `If-None-Match: *`。首次写入时，工具通过 SDK 数据库 Adapter 初始化表结构。
-3. 确定上线时的存储配置。SDK 的 `PostgresS3DatabaseAdapter` 必须使用与迁移工具相同的目标桶和
-   `s3.prefix`。**文件服务继续使用源桶**，图片和 PDF 等引用文件只登记原文件 ID 和对象键，不复制。
-   切换后保留这个桶，停用旧系统的清理任务。SDK 会清理过期的导入导出文件，删除文件时也会删除对应对象。
-   工具会拒绝引用临时导入导出文件或不同文件 ID 共用对象的 Unit。请在源端处理这些引用后再重试。
+- 源端为 **Universer 1.7.0**。旧版本请先完成数据库升级。
+- 目标端为 **Univer Collaboration SDK 1.7.0**，版本固定在 [`package.json`](./package.json) 中。
+- 两端均使用 PostgreSQL 和 S3 兼容存储。仅支持未加密的源数据，每个文件对应一个存储对象。
+- 运行工具需要 Node.js 24 及以上版本和 pnpm。
 
-## 执行
+## 迁移了什么
 
-使用 Node.js 24 及以上版本和 pnpm。在仓库根目录安装依赖。下面的示例使用 MinIO，凭据请通过环境注入。
+| 数据 | 处理方式 |
+| --- | --- |
+| 文档（Sheet、Doc、Slide、Board、Base、PDF） | 保留文档 ID、快照和修改记录，以及修订号、作者和时间。文档创建者为空时使用 `universer-migration` |
+| 单元格数据 | 写入目标存储桶，块 ID 加上 `universer` 前缀 |
+| 通过 UUID 引用的图片和 Base 附件、PDF 引用的文件 | 在 SDK 中登记原文件 ID 和对象键，文件仍存放在源桶 |
+| 评论 | 保留未删除的评论、作者、时间和解决状态 |
+| 回收站中的文档 | 保留回收站状态和删除时间 |
+| 已永久删除的文档 | 将 ID 列入结果文件，请勿复用这些 ID |
+| 历史索引、未引用的文件 | 不迁移 |
+| 权限、协作者 | 由业务系统继续提供 |
 
-```sh
+## 迁移前的准备
+
+1. 等待永久删除任务完成，停止两端写入，备份 Universer 的数据库和存储桶。给迁移账号授予源库和源桶的只读权限。
+2. 准备空的目标数据库，允许迁移账号创建 `collaboration` schema 和表、读写数据。首次迁移时工具会自动建表。
+3. 为单元格数据准备独立的目标桶，允许读取对象和条件写入（`If-None-Match: *`）。
+   SDK 的 `PostgresS3DatabaseAdapter` 应使用相同的目标桶和 `s3.prefix`。
+
+**SDK 文件服务应继续使用 Universer 的存储桶。** 切换后请保留源桶，停用旧系统的文件清理任务，
+否则文档中的图片和附件可能无法访问。
+
+## 使用
+
+在仓库根目录安装依赖。下面以 MinIO 为例，数据库地址和凭据请替换为实际配置。
+
+```bash
 pnpm install --frozen-lockfile
 cd tools/universer-migration
 
@@ -39,50 +57,58 @@ export TARGET_S3_BUCKET='collaboration'
 export TARGET_S3_PATH_STYLE=true
 # 仅当 SDK 的 s3.prefix 也为 blocks 时设置，首尾不加斜杠
 export TARGET_BLOCK_PREFIX='blocks'
+```
 
+所有 `S3_*` 配置项都要加上源端的 `UNIVERSER_` 或目标端的 `TARGET_` 前缀。
+`UNIVERSER_S3_REGION` 和 `TARGET_S3_REGION` 默认为 `us-east-1`。路径式寻址默认关闭。
+使用 AWS 默认端点时可省略端点配置。两端默认使用 AWS SDK 凭据链，也可分别设置带前缀的
+`S3_ACCESS_KEY_ID` 和 `S3_SECRET_ACCESS_KEY`。
+
+先检查源数据和引用文件。预检不会连接目标端。
+
+```bash
 pnpm migrate --dry-run --manifest check.jsonl
 ```
 
-所有 `S3_*` 配置项都需要加前缀，源端用 `UNIVERSER_`，目标端用 `TARGET_`。
-例如 `UNIVERSER_S3_REGION` 和 `TARGET_S3_REGION` 均默认为 `us-east-1`。
-路径式寻址默认关闭。使用 AWS 默认端点时可省略端点配置。
-密钥使用带前缀的 `S3_ACCESS_KEY_ID` 和 `S3_SECRET_ACCESS_KEY` 成对设置，省略时使用 AWS SDK 默认凭据链。
+预检通过后执行全量迁移。
 
-预检会读取源数据、执行转换并检查引用文件，不连接目标端。确认预检没有失败后执行全量迁移。
-
-```sh
+```bash
 pnpm migrate --manifest migration.jsonl
 ```
 
-## 核对结果和重试
+| 参数 | 说明 |
+| --- | --- |
+| `--dry-run` | 只检查源数据和引用文件 |
+| `--unit <id>` | 只处理指定文档，可重复使用。省略时处理全部文档 |
+| `--manifest <path>` | 结果文件路径，默认为 `universer-migration-manifest.jsonl` |
 
-工具逐个处理 Unit，按完成顺序向 JSONL 文件追加结果。每次运行用一个新文件，便于核对。
-`hard-deleted` 行列出全库已永久删除的 ID，请在业务侧保留这些 ID。每个 `unit` 行包含 ID 和状态。
-`checked` 表示通过预检，`migrated` 表示已提交，`failed` 的 `error` 字段说明原因。
-全部成功时退出码为 0，有 Unit 失败时为 1，配置或批次中断时为 2。
+## 结果文件
 
-每个 Unit 使用独立的目标事务。先占用 ID，再写入历史、评论和文件登记，逐块写入并读回比对 S3 内容，
-最后提交。失败时数据库回滚，S3 可能留下尚未登记的块。重试只复用字节完全一致的对象。
-全量迁移要求目标为空。修复错误后，在两端仍停写的情况下只重试未完成的 Unit，已有 ID 会报错。
+工具按文档逐个迁移，向结果文件追加记录，每行是一个 JSON 对象。建议每次运行使用新文件。
 
-```sh
+- `kind: "unit"` 记录一份文档的 `unitID` 和 `status`。`checked` 表示预检通过，`migrated` 表示迁移已提交，
+  `failed` 表示失败，原因见 `error`。
+- `kind: "hard-deleted"` 列出源库中所有已永久删除的文档 ID，即使只指定了部分文档也会列出全部 ID。
+
+全部成功时退出码为 0。部分文档失败时，工具会继续处理其余文档，最后以 1 退出。配置错误或批次中断时退出码为 2。
+
+## 重试和切换
+
+全量迁移要求目标为空。**工具不会覆盖已有文档。** 如果个别文档失败，请保持两端停写，
+根据 `error` 修复问题后，只重试未完成的文档。
+
+```bash
 pnpm migrate --unit '<id-1>' --unit '<id-2>' --manifest retry.jsonl
 ```
 
-进程可能在数据库提交后、记录结果前退出。此时对照源端 `universer.unit` 和目标端
-`collaboration.units` 核对 ID。确认所有应迁移的 Unit 均已提交、回收站状态一致、能从目标存储读取代表性文档及其文件后再切换。
+- 如果文档引用了临时导入导出文件，或不同文件 ID 指向同一对象，预检会失败。请先修正源端引用，避免 SDK 清理文件时误删对象。
+- 数据库回滚后，目标桶中可能留有已写入的单元格块。重试时工具只复用内容完全一致的块。
+- 如果进程在提交后、写入结果文件前退出，请对照源库 `universer.unit` 和目标库 `collaboration.units` 核对文档 ID。
 
-## 源码审计
+切换前，请确认文档 ID 和回收站状态一致，抽查几份文档及其附件能否正常读取，并配置好访问权限。
 
-| 检查项 | 代码和规则 |
-| --- | --- |
-| 源端读取 | [PostgreSQL](src/source/universer-database.ts) 对每个 Unit 开启只读事务。Sheet 和 Base 共用工作簿表，Doc、Slide、Board 和 PDF 各有快照表。 |
-| 数据转换 | [转换入口](src/conversion/unit.ts) 和 [快照](src/conversion/snapshot-builder.ts) 对照 Universer 1.7.0 的 `SnapshotBizImpl`。资源和块按 `file_id` 区分内联与外置，引用缺失则失败。块 ID 统一加 `universer` 前缀。Unit 创建者为空时，目标 Unit 记录使用 `universer-migration`。 |
-| 编辑历史 | [修改记录](src/conversion/changeset-converter.ts) 从修订 1 的快照开始保留全部修订和作者，使用已变换的 mutations，按 SDK 要求重建 baseRev 和空 sid。 |
-| 评论与文件 | [评论](src/conversion/unit.ts) 保留未删除的评论，回复沿用根评论的解决状态。[文件](src/conversion/file-references.ts) 识别绘图和 Base 附件的 UUID，以及 PDF 文件引用。 |
-| 单个 Unit | [迁移流程](src/unit/migrate-unit.ts) 先读取和转换，再将[写入内容](src/conversion/plan.ts)交给[目标事务](src/target/target-store.ts)和[块存储](src/target/blocks.ts)。软删除的 Unit 保留删除时间。 |
-| 批量调度 | [运行入口](src/batch/run-migration.ts) 负责选择 Unit、串行执行、记录失败和释放资源。单个 Unit 失败后继续处理下一个。 |
+## 测试
 
-在工具目录运行 `pnpm test` 检查转换规则。另可用一次性 PostgreSQL 数据库和 MinIO 桶运行
-[存储集成测试](test/storage.test.mts)。设置 `MIGRATION_TEST_DATABASE_URL`、`MIGRATION_TEST_S3_ENDPOINT`、
-`MIGRATION_TEST_S3_BUCKET` 和 AWS SDK 凭据后再运行 `pnpm test`。测试会留下样本数据。
+在工具目录运行 `pnpm test`。要同时运行存储集成测试，请准备一次性的 PostgreSQL 数据库和 MinIO 桶，
+设置 `MIGRATION_TEST_DATABASE_URL`、`MIGRATION_TEST_S3_ENDPOINT`、`MIGRATION_TEST_S3_BUCKET` 和 AWS SDK 凭据。
+测试会留下样本数据。

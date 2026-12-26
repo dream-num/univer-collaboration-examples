@@ -1,37 +1,54 @@
-# Offline migration from Universer 1.7.0 to Collaboration SDK 1.7.0
+# Universer migration
 
 English | [简体中文](./README.zh-CN.md)
 
-This tool reads PostgreSQL and S3 directly and writes to the SDK's PostgreSQL + S3 storage.
-It supports this version pair, unencrypted source data and single-object files. Keep both sides
-offline throughout the migration. No service endpoint or service token is required.
+Use this tool to move existing documents and their edit history from Universer to the Univer
+Collaboration SDK. New projects that start with the SDK can skip this step.
 
-The tool migrates Sheet, Base, Doc, Slide, Board and PDF Units, including snapshots, edits,
-live comments, referenced files and trash state. It skips permissions, collaborators, history
-indexes and unreferenced files. Configure access controls before bringing the target online.
+The tool reads the Universer PostgreSQL database and S3 bucket and writes to the SDK's PostgreSQL
+and S3 storage. Keep writes stopped on both sides throughout the migration. You don't need to
+start either collaboration service or supply a service token.
+
+## Scope
+
+- The source is **Universer 1.7.0**. Complete the database upgrade first if you use an older version.
+- The target uses **Univer Collaboration SDK 1.7.0**, pinned in [`package.json`](./package.json).
+- Both sides use PostgreSQL and S3-compatible storage. Source data must be unencrypted, with
+  each file stored as a single object.
+- The tool requires Node.js 24 or later and pnpm.
+
+## What is migrated
+
+| Data | Handling |
+| --- | --- |
+| Documents (Sheet, Doc, Slide, Board, Base, PDF) | Keeps document IDs, snapshots, changes, revision numbers, authors and timestamps. An empty document creator becomes `universer-migration` |
+| Cell data | Writes blocks to the target bucket and prefixes block IDs with `universer` |
+| Images, Base attachments and PDF files | Registers files referenced by drawing and attachment UUIDs or PDF metadata. Files stay in the source bucket with their original IDs and object keys |
+| Comments | Keeps undeleted comments, authors, timestamps and resolution status |
+| Documents in the trash | Preserves trash status and deletion time |
+| Permanently deleted documents | Lists their IDs in the result file. Do not reuse these IDs |
+| History indexes and unreferenced files | Skips them |
+| Permissions and collaborators | Your application continues to provide them |
 
 ## Before migrating
 
-1. Complete the Universer 1.7.0 database upgrade and any pending permanent deletions. Stop writes,
-   back up the database and bucket, and give the tool read-only access to both.
-2. Prepare an empty target database and a dedicated Sheet block bucket. Grant permission to create the
-   `collaboration` schema and tables, read and write database rows, and read and write objects.
-   The bucket must support conditional PUT with `If-None-Match: *`. The SDK database adapters
-   initialize the tables on the first migration.
-3. Configure the deployment's `PostgresS3DatabaseAdapter` with the same target bucket and
-   `s3.prefix` as the tool. **Keep the SDK file service on the source bucket.** Referenced files
-   such as images and PDFs retain their IDs and object keys. The tool registers them in place.
-   Keep that bucket after cutover and disable cleanup jobs from the old deployment.
-   The SDK can delete expired imports and exports and releases an object when its file is deleted.
-   The tool rejects references to temporary imports or exports and distinct file IDs sharing
-   an object. Resolve those references on the source before retrying.
+1. Wait for permanent deletions to finish, stop writes on both sides and back up the Universer
+   database and bucket. Give the migration account read-only access to both.
+2. Prepare an empty target database. Allow the migration account to create the `collaboration`
+   schema and tables and to read and write data. The tool creates the tables on the first migration.
+3. Prepare a separate target bucket for cell data. Allow reads and conditional writes
+   (`If-None-Match: *`). Configure the SDK's `PostgresS3DatabaseAdapter` with the same target
+   bucket and `s3.prefix`.
 
-## Run
+**Keep the SDK file service on the Universer bucket.** Retain that bucket after cutover and
+disable the old deployment's file cleanup jobs so images and attachments remain accessible.
 
-Use Node.js 24 or later and pnpm. Install dependencies at the repository root. The following
-example uses MinIO. Supply credentials through the environment.
+## Usage
 
-```sh
+Install dependencies from the repository root. This example uses MinIO. Replace the database
+URLs and credentials with your own.
+
+```bash
 pnpm install --frozen-lockfile
 cd tools/universer-migration
 
@@ -46,56 +63,68 @@ export TARGET_S3_BUCKET='collaboration'
 export TARGET_S3_PATH_STYLE=true
 # Set only if the SDK also uses s3.prefix = 'blocks'. Omit leading and trailing slashes.
 export TARGET_BLOCK_PREFIX='blocks'
-
-pnpm migrate --dry-run --manifest check.jsonl
 ```
 
 Prefix every `S3_*` setting with `UNIVERSER_` for the source or `TARGET_` for the target.
-For example, `UNIVERSER_S3_REGION` and `TARGET_S3_REGION` each default to `us-east-1`.
-Path-style addressing defaults to `false`. Omit the endpoint for AWS defaults.
-Set the prefixed `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` together or use the AWS SDK
-default credential chain.
+`UNIVERSER_S3_REGION` and `TARGET_S3_REGION` default to `us-east-1`. Path-style addressing
+defaults to `false`. Omit the endpoint for AWS defaults. Both sides use the AWS SDK default
+credential chain unless you set the prefixed `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` together.
 
-The dry run reads and converts source data and checks referenced files without connecting to the
-target. Once every check passes, run the migration.
+Check the source data and referenced files first. The dry run never connects to the target.
 
-```sh
+```bash
+pnpm migrate --dry-run --manifest check.jsonl
+```
+
+Once the dry run passes, migrate all documents.
+
+```bash
 pnpm migrate --manifest migration.jsonl
 ```
 
-## Check results and retry
+| Option | Description |
+| --- | --- |
+| `--dry-run` | Check the source data and referenced files only |
+| `--unit <id>` | Process one document. Repeat to select several, or omit to process all documents |
+| `--manifest <path>` | Result file path, default `universer-migration-manifest.jsonl` |
 
-Each run appends to the JSONL manifest. Use a fresh path per run. The `hard-deleted` line lists
-permanently deleted IDs across the source database. Reserve those IDs in your application.
-Each `unit` line contains an ID and a status. `checked` means the dry run passed, `migrated`
-means the transaction committed, and `failed` includes an `error`. Exit codes are 0 for success,
-1 for individual failures and 2 for a configuration error or interrupted batch.
+## Result file
 
-Each Unit has its own transaction. The tool reserves its ID, inserts history, comments and file
-registrations, writes and compares each block in S3, then commits. A rollback can leave unregistered
-objects in S3. A retry reuses only byte-identical objects. Full runs require an empty target.
-After fixing errors, keep both sides offline and retry only unfinished Units. Existing IDs fail.
+The tool processes one document at a time and appends one JSON object per line to the result
+file. Use a fresh file for each run.
 
-```sh
+- `kind: "unit"` records a document's `unitID` and `status`. A status of `checked` means the dry
+  run passed, `migrated` means the migration committed and `failed` includes the reason in `error`.
+- `kind: "hard-deleted"` lists all permanently deleted document IDs in the source database,
+  even when you select individual documents.
+
+The command exits with 0 on success. If a document fails, the tool continues with the remaining
+documents and exits with 1. Configuration errors and interrupted batches return 2.
+
+## Retry and cut over
+
+A full migration requires an empty target. **The tool never overwrites an existing document.**
+If some documents fail, keep writes stopped on both sides, fix the errors and retry only
+unfinished documents.
+
+```bash
 pnpm migrate --unit '<id-1>' --unit '<id-2>' --manifest retry.jsonl
 ```
 
-A process can exit between committing and recording the outcome. Compare IDs in the source
-`universer.unit` and target `collaboration.units` tables if that happens. Before cutover, confirm
-all expected IDs and trash states match and read representative documents and files from the target.
+- The dry run fails if a document references a temporary import or export, or if different file
+  IDs share an object. Fix those references on the source to prevent SDK cleanup from deleting
+  an object still in use.
+- A database rollback can leave cell blocks in the target bucket. A retry reuses a block only
+  if its bytes match exactly.
+- If the process exits after a commit but before recording the result, compare document IDs in
+  the source `universer.unit` and target `collaboration.units` tables.
 
-## Audit the migration
+Before switching over, confirm that document IDs and trash states match, open a few documents
+and their attachments, and configure access controls.
 
-| Check | Code and rules |
-| --- | --- |
-| Source | [PostgreSQL](src/source/universer-database.ts) uses a read-only transaction per Unit. Sheet and Base share workbook tables. Doc, Slide, Board and PDF have separate snapshot tables. |
-| Conversion | [Conversion](src/conversion/unit.ts) and [snapshots](src/conversion/snapshot-builder.ts) follow Universer 1.7.0's `SnapshotBizImpl`. The resource or block's `file_id` selects inline or external data. Missing references fail. Block IDs receive the `universer` prefix. Empty Unit creators become `universer-migration` in the Unit record. |
-| Edit history | [Changesets](src/conversion/changeset-converter.ts) retain the revision 1 snapshot and subsequent revisions and authors. Stored mutations are already transformed. The tool normalizes baseRev and empty sid for the SDK. |
-| Comments and files | [Comments](src/conversion/unit.ts) exclude deleted rows and inherit the root's solved state. [File discovery](src/conversion/file-references.ts) recognizes UUIDs in drawings and Base attachments, and PDF file references. |
-| One Unit | [Migration](src/unit/migrate-unit.ts) reads and converts the source, then hands a [write plan](src/conversion/plan.ts) to the [target transaction](src/target/target-store.ts) and [block storage](src/target/blocks.ts). Trashed Units keep their deletion time. |
-| Batch | [Batch runner](src/batch/run-migration.ts) selects Units, runs them serially, records results and closes resources. A failed Unit does not stop the next one. |
+## Tests
 
-Run `pnpm test` in this directory for conversion tests. To include the [storage integration
-tests](test/storage.test.mts), set `MIGRATION_TEST_DATABASE_URL`, `MIGRATION_TEST_S3_ENDPOINT`,
-`MIGRATION_TEST_S3_BUCKET` and AWS SDK credentials before running `pnpm test`. Use a disposable
-PostgreSQL database and MinIO bucket. The suite leaves fixture data behind.
+Run `pnpm test` in the tool directory. To include storage integration tests, use a disposable
+PostgreSQL database and MinIO bucket. Set `MIGRATION_TEST_DATABASE_URL`,
+`MIGRATION_TEST_S3_ENDPOINT`, `MIGRATION_TEST_S3_BUCKET` and AWS SDK credentials.
+The tests leave fixture data behind.
