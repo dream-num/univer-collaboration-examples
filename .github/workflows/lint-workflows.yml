@@ -8,6 +8,7 @@ on:
       - "**/Dockerfile*"
       - "**/*.dockerfile"
       - "**/package.json"
+      - "**/AGENTS.md"
 
 permissions:
   contents: read
