@@ -25,7 +25,7 @@ Open <http://127.0.0.1:3010> and switch Units in the sidebar.
 | --- | --- | --- |
 | Real-time collaboration | Sheet, Doc, Slide, Board, Base, PDF | Open the same Unit in another browser |
 | Images and attachments | Editors that support them | Insert an image; it is uploaded through the File Endpoint |
-| Import and export | Sheet, Doc, Slide, Base, PDF | **File** in the ribbon's Start tab: **Open(File)** and **Save As**. Base: **File** at the right of the table toolbar. An import finishes with a notification at the bottom right whose link opens the new Unit |
+| Import and export | Sheet, Doc, Slide, Base, PDF; Board (export PPTX) | **File** in the ribbon's Start tab: **Open(File)** and **Save As**. Base: **File** at the right of the table toolbar. Board: **Save As → PPTX** in the settings menu at the top right. An import finishes with a notification at the bottom right whose link opens the new Unit |
 | Embedded Office attachments | Sheet, Doc | Import a file with an embedded Word or Excel object, then select it to preview, download, or convert it to an online Unit |
 | Comments | Sheet, Doc, Slide, Base, Board | Sheet: right-click a cell. Doc: **Insert** tab. Slide: right-click an element. Base: a record's actions. Board: the left toolbar |
 | Edit history | Sheet, Doc, Slide, Base, Board | Sheet, Doc, Slide, Base: the ribbon. Board: the settings menu at the top right |
@@ -34,9 +34,9 @@ Open <http://127.0.0.1:3010> and switch Units in the sidebar.
 Exports use the online version of converted attachments, so edits made in the converted Unit appear in
 the exported file.
 
-Two gaps follow from the packages: the Exchange Service does not convert Boards, and Univer ships no
-comment or history UI for PDF. Each `web/univer/units/<type>/index.ts` registers what its Unit type
-has and says what it lacks.
+Two gaps follow from the packages: Univer ships no print UI for Base, and no comment or history UI
+for PDF. Each `web/univer/units/<type>/index.ts` registers what its Unit type has and says what it
+lacks.
 
 PDF conversion is opt-in in `@univerjs-pro/exchange-node`: `server/main.ts` imports
 `@univerjs-pro/exchange-node/pdf` and the example depends on `@univerjs-pro/exchange-pdf-node-binding`.

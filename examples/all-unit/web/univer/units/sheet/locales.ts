@@ -1,3 +1,5 @@
+import SheetsFilterViewUIEnUS from "@univerjs-pro/sheets-filter-view-ui/locale/en-US";
+import SheetsFilterViewUIZhCN from "@univerjs-pro/sheets-filter-view-ui/locale/zh-CN";
 import SheetsAdvancedEnUS from "@univerjs/preset-sheets-advanced/locales/en-US";
 import SheetsAdvancedZhCN from "@univerjs/preset-sheets-advanced/locales/zh-CN";
 import SheetsConditionalFormattingEnUS from "@univerjs/preset-sheets-conditional-formatting/locales/en-US";
@@ -20,6 +22,8 @@ import SheetsSortEnUS from "@univerjs/preset-sheets-sort/locales/en-US";
 import SheetsSortZhCN from "@univerjs/preset-sheets-sort/locales/zh-CN";
 import SheetsTableEnUS from "@univerjs/preset-sheets-table/locales/en-US";
 import SheetsTableZhCN from "@univerjs/preset-sheets-table/locales/zh-CN";
+import SheetsCrosshairHighlightEnUS from "@univerjs/sheets-crosshair-highlight/locale/en-US";
+import SheetsCrosshairHighlightZhCN from "@univerjs/sheets-crosshair-highlight/locale/zh-CN";
 import { mergeLocales } from "@univerjs/presets";
 
 export const sheetLocales = {
@@ -35,6 +39,8 @@ export const sheetLocales = {
     SheetsSortEnUS,
     SheetsTableEnUS,
     SheetsAdvancedEnUS,
+    SheetsFilterViewUIEnUS,
+    SheetsCrosshairHighlightEnUS,
   ),
   zhCN: mergeLocales(
     SheetsCoreZhCN,
@@ -48,5 +54,7 @@ export const sheetLocales = {
     SheetsSortZhCN,
     SheetsTableZhCN,
     SheetsAdvancedZhCN,
+    SheetsFilterViewUIZhCN,
+    SheetsCrosshairHighlightZhCN,
   ),
 };

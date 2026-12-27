@@ -21,6 +21,7 @@ import type { EditorLocale, MountedUniverEditor, MountUniverEditorOptions } from
 import { loadUnit, loadUnitStyles, registerUnitPlugins } from "./units";
 
 import "./import-export/utilities.css";
+import "@univerjs/ui/facade";
 
 const MAX_UNIVER_IMAGE_BYTES = 20 * 1024 * 1024;
 

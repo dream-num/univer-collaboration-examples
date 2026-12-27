@@ -1,5 +1,7 @@
 import BoardsChartUIEnUS from "@univerjs-pro/boards-chart-ui/locale/en-US";
 import BoardsChartUIZhCN from "@univerjs-pro/boards-chart-ui/locale/zh-CN";
+import BoardsExchangeClientEnUS from "@univerjs-pro/boards-exchange-client/locale/en-US";
+import BoardsExchangeClientZhCN from "@univerjs-pro/boards-exchange-client/locale/zh-CN";
 import BoardsMindUIEnUS from "@univerjs-pro/boards-mind-ui/locale/en-US";
 import BoardsMindUIZhCN from "@univerjs-pro/boards-mind-ui/locale/zh-CN";
 import BoardsTableUIEnUS from "@univerjs-pro/boards-table-ui/locale/en-US";
@@ -21,6 +23,7 @@ export const boardLocales = {
     DocsLatexUIEnUS,
     InkUIEnUS,
     BoardsChartUIEnUS,
+    BoardsExchangeClientEnUS,
     BoardsMindUIEnUS,
     BoardsTableUIEnUS,
   ),
@@ -30,6 +33,7 @@ export const boardLocales = {
     DocsLatexUIZhCN,
     InkUIZhCN,
     BoardsChartUIZhCN,
+    BoardsExchangeClientZhCN,
     BoardsMindUIZhCN,
     BoardsTableUIZhCN,
   ),

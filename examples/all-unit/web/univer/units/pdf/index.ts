@@ -12,10 +12,13 @@ import type { MountUniverEditorOptions } from "../../types";
 import { registerCollaborationClient } from "../../collaboration";
 import { exchangeClientConfig } from "../../config";
 import { CustomPdfsImportExportPlugin } from "../../import-export/pdfs/plugin";
+import thumbnailWorkerURL from "./worker?worker&url";
 
 import "@univerjs-pro/pdfs/facade";
 import "@univerjs-pro/exchange-client/facade";
 import "@univerjs-pro/pdfs-exchange-client/facade";
+
+const PDF_EXCHANGE_MAX_TIMEOUT_TIME = 16 * 60 * 1000;
 
 export function registerPdfUnit(
   univer: Univer,
@@ -31,7 +34,9 @@ export function registerPdfUnit(
   univer.registerPlugin(UniverDocsUIPlugin);
   univer.registerPlugin(UniverPdfsPlugin);
   univer.registerPlugin(UniverPdfEditorPlugin);
-  univer.registerPlugin(UniverPdfsUIPlugin);
+  univer.registerPlugin(UniverPdfsUIPlugin, {
+    thumbnailWorkerURL,
+  });
 
   // collaboration
   registerCollaborationClient(univer);
@@ -42,7 +47,10 @@ export function registerPdfUnit(
   univer.registerPlugin(UniverPdfsPrintPlugin);
 
   // exchange
-  univer.registerPlugin(UniverExchangeClientPlugin, exchangeClientConfig);
+  univer.registerPlugin(UniverExchangeClientPlugin, {
+    ...exchangeClientConfig,
+    maxTimeoutTime: PDF_EXCHANGE_MAX_TIMEOUT_TIME,
+  });
   univer.registerPlugin(UniverPdfsExchangeClientPlugin);
   univer.registerPlugin(CustomPdfsImportExportPlugin);
 }

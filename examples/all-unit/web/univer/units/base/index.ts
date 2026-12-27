@@ -1,3 +1,4 @@
+import { UniverBaseDashboardPlugin } from "@univerjs-pro/bases-dashboard";
 import { UniverBaseDashboardUIPlugin } from "@univerjs-pro/bases-dashboard-ui";
 import { UniverBasesPlugin } from "@univerjs-pro/bases";
 import { UniverBasesUIPlugin } from "@univerjs-pro/bases-ui";
@@ -6,6 +7,7 @@ import { UniverProFormulaEnginePlugin } from "@univerjs-pro/engine-formula";
 import type { Univer } from "@univerjs/core";
 import { UniverRPCMainThreadPlugin } from "@univerjs/rpc";
 import { UniverUIPlugin } from "@univerjs/ui";
+import { UniverWatermarkPlugin } from "@univerjs/watermark";
 import { UniverBasesExchangeClientPlugin } from "@univerjs-pro/bases-exchange-client";
 import { UniverBasesHistoryUIPlugin } from "@univerjs-pro/bases-history-ui";
 import { UniverBasesThreadCommentUIPlugin } from "@univerjs-pro/bases-thread-comment-ui";
@@ -18,9 +20,12 @@ import { CustomBasesImportExportPlugin } from "../../import-export/bases/plugin"
 
 import "@univerjs-pro/bases/facade";
 import "@univerjs-pro/bases-dashboard/facade";
+import "@univerjs-pro/bases-thread-comment/facade";
 import "@univerjs-pro/bases-ui/facade";
 import "@univerjs-pro/bases-exchange-client/facade";
 import "@univerjs-pro/exchange-client/facade";
+import "@univerjs/thread-comment/facade";
+import "@univerjs/watermark/facade";
 
 export function registerBaseUnit(
   univer: Univer,
@@ -41,6 +46,9 @@ export function registerBaseUnit(
     }),
   });
   univer.registerPlugin(UniverBasesPlugin);
+  univer.registerPlugin(UniverBaseDashboardPlugin, {
+    notExecuteCalculation: true,
+  });
   univer.registerPlugin(UniverBasesUIPlugin, {
     override: [[IAttachmentIoService, null]],
     workbench: {
@@ -48,6 +56,7 @@ export function registerBaseUnit(
     },
   });
   univer.registerPlugin(UniverBaseDashboardUIPlugin);
+  univer.registerPlugin(UniverWatermarkPlugin);
 
   // comment
   univer.registerPlugin(UniverBasesThreadCommentUIPlugin);
