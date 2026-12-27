@@ -7,6 +7,7 @@ import type { Univer } from "@univerjs/core";
 import { collaborationClientConfig } from "./config";
 
 import "@univerjs-pro/collaboration-client/facade";
+import "@univerjs-pro/collaboration-client-ui/facade";
 
 /**
  * The collaboration client, registered by each Unit type after its UI plugins; the core

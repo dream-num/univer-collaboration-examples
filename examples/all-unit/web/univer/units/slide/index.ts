@@ -1,3 +1,5 @@
+import { UniverChartEmbedPlugin } from "@univerjs-pro/chart-embed";
+import { UniverProFormulaEnginePlugin } from "@univerjs-pro/engine-formula";
 import { UniverSlidesChartPlugin } from "@univerjs-pro/slides-chart";
 import { UniverSlidesChartUIPlugin } from "@univerjs-pro/slides-chart-ui";
 import { UniverSlidesTablePlugin } from "@univerjs-pro/slides-table";
@@ -5,7 +7,7 @@ import { UniverSlidesTableUIPlugin } from "@univerjs-pro/slides-table-ui";
 import { UniverSlidesPlugin } from "@univerjs-pro/slides";
 import { UniverSlidesUIPlugin } from "@univerjs-pro/slides-ui";
 import type { Univer } from "@univerjs/core";
-import { UniverDocsPlugin } from "@univerjs/docs";
+import { UniverDocsLayoutWorkerPlugin, UniverDocsPlugin } from "@univerjs/docs";
 import { UniverDocsUIPlugin } from "@univerjs/docs-ui";
 import { UniverUIPlugin } from "@univerjs/ui";
 import { UniverExchangeClientPlugin } from "@univerjs-pro/exchange-client";
@@ -19,12 +21,20 @@ import { registerCollaborationClient } from "../../collaboration";
 import { exchangeClientConfig, historyConfig } from "../../config";
 import { CustomSlidesImportExportPlugin } from "../../import-export/slides/plugin";
 
+import "@univerjs-pro/chart-ui/facade";
 import "@univerjs-pro/engine-chart/facade";
+import "@univerjs-pro/engine-shape/facade";
+import "@univerjs-pro/shape-editor/facade";
+import "@univerjs-pro/shape-thread-comment/facade";
+import "@univerjs-pro/slides/facade";
 import "@univerjs-pro/slides-chart/facade";
 import "@univerjs-pro/slides-table/facade";
+import "@univerjs-pro/slides-thread-comment/facade";
+import "@univerjs-pro/slides-ui/facade";
 import "@univerjs-pro/exchange-client/facade";
 import "@univerjs-pro/slides-exchange-client/facade";
 import "@univerjs-pro/slides-print/facade";
+import "@univerjs/thread-comment/facade";
 
 export function registerSlideUnit(
   univer: Univer,
@@ -35,7 +45,11 @@ export function registerSlideUnit(
     ribbonType: "grid",
   });
   univer.registerPlugin(UniverDocsPlugin);
+  univer.registerPlugin(UniverDocsLayoutWorkerPlugin, {
+    workerFactory: () => new Worker(new URL("../doc/worker.ts", import.meta.url), { type: "module" }),
+  });
   univer.registerPlugin(UniverDocsUIPlugin);
+  univer.registerPlugin(UniverProFormulaEnginePlugin);
   univer.registerPlugin(UniverSlidesPlugin);
   univer.registerPlugin(UniverSlidesUIPlugin);
 
@@ -49,6 +63,7 @@ export function registerSlideUnit(
 
   // collaboration
   registerCollaborationClient(univer);
+  univer.registerPlugin(UniverChartEmbedPlugin);
   univer.registerPlugin(UniverThreadCommentDataSourcePlugin);
 
   // history

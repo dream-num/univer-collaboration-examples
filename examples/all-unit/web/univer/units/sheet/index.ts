@@ -1,9 +1,15 @@
 import { UniverProFormulaEnginePlugin } from "@univerjs-pro/engine-formula";
+import { UniverRangePreprocessPlugin } from "@univerjs-pro/range-preprocess";
+import { UniverSheetsFilterViewUIPlugin } from "@univerjs-pro/sheets-filter-view-ui";
+import { UniverSheetsSlicerPlugin } from "@univerjs-pro/sheets-slicer";
+import { UniverSheetsSlicerUIPlugin } from "@univerjs-pro/sheets-slicer-ui";
 import {
   UniverSheetsChartPlugin,
   UniverSheetsChartUIPlugin,
   UniverSheetsOutlinePlugin,
   UniverSheetsOutlineUIPlugin,
+  UniverSheetsPivotChartPlugin,
+  UniverSheetsPivotChartUIPlugin,
   UniverSheetsPivotTablePlugin,
   UniverSheetsPivotTableUIPlugin,
   UniverSheetsShapePlugin,
@@ -46,6 +52,7 @@ import { UniverDocsPlugin } from "@univerjs/docs";
 import { UniverDocsUIPlugin } from "@univerjs/docs-ui";
 import { UniverNetworkPlugin } from "@univerjs/network";
 import { UniverSheetsPlugin } from "@univerjs/sheets";
+import { UniverSheetsCrosshairHighlightPlugin } from "@univerjs/sheets-crosshair-highlight";
 import { UniverSheetsFormulaPlugin } from "@univerjs/sheets-formula";
 import { UniverSheetsFormulaUIPlugin } from "@univerjs/sheets-formula-ui";
 import { UniverSheetsNumfmtPlugin } from "@univerjs/sheets-numfmt";
@@ -59,6 +66,7 @@ import {
   ViewSheetPermissionFromSheetBarCommand,
 } from "@univerjs/sheets-ui";
 import { UniverUIPlugin } from "@univerjs/ui";
+import { UniverWatermarkPlugin } from "@univerjs/watermark";
 import { UniverDocsExchangeClientPlugin } from "@univerjs-pro/docs-exchange-client";
 import { UniverExchangeClientPlugin } from "@univerjs-pro/exchange-client";
 import { UniverSheetsExchangeClientPlugin } from "@univerjs-pro/sheets-exchange-client";
@@ -72,8 +80,23 @@ import { exchangeClientConfig, historyConfig } from "../../config";
 import { CustomImportExportPlugin } from "../../import-export/sheets/plugin";
 import sheetFormulaWorkerUrl from "./worker?worker&url";
 
+import "@univerjs/engine-formula/facade";
+import "@univerjs/ui/facade";
 import "@univerjs/sheets/facade";
 import "@univerjs/sheets-ui/facade";
+import "@univerjs/sheets-numfmt/facade";
+import "@univerjs/sheets-formula/facade";
+import "@univerjs/sheets-formula-ui/facade";
+import "@univerjs/sheets-thread-comment/facade";
+import "@univerjs/sheets-crosshair-highlight/facade";
+import "@univerjs/watermark/facade";
+import "@univerjs-pro/range-preprocess/facade";
+import "@univerjs-pro/sheets-filter-view/facade";
+import "@univerjs-pro/sheets-filter-view-ui/facade";
+import "@univerjs-pro/sheets-pivot-chart/facade";
+import "@univerjs-pro/shape-thread-comment/facade";
+import "@univerjs-pro/sheets-chart-thread-comment/facade";
+import "@univerjs-pro/sheets-drawing-thread-comment/facade";
 import "@univerjs-pro/docs-exchange-client/facade";
 import "@univerjs-pro/exchange-client/facade";
 import "@univerjs-pro/sheets-exchange-client/facade";
@@ -81,6 +104,7 @@ import "@univerjs-pro/sheets-print/facade";
 
 export function registerSheetUnit(univer: Univer, options: MountUniverEditorOptions) {
   univer.registerPlugin(UniverNetworkPlugin);
+  univer.registerPlugin(UniverRangePreprocessPlugin);
   univer.registerPlugin(UniverProFormulaEnginePlugin);
   univer.registerPlugin(UniverUIPlugin, {
     container: options.container,
@@ -112,6 +136,7 @@ export function registerSheetUnit(univer: Univer, options: MountUniverEditorOpti
   univer.registerPlugin(UniverSheetsConditionalFormattingUIPlugin);
   univer.registerPlugin(UniverSheetsFilterPlugin, { enableSyncSwitch: true });
   univer.registerPlugin(UniverSheetsFilterUIPlugin);
+  univer.registerPlugin(UniverSheetsFilterViewUIPlugin);
   univer.registerPlugin(UniverSheetsHyperLinkPlugin);
   univer.registerPlugin(UniverSheetsHyperLinkUIPlugin);
   univer.registerPlugin(UniverDataValidationPlugin);
@@ -119,6 +144,8 @@ export function registerSheetUnit(univer: Univer, options: MountUniverEditorOpti
   univer.registerPlugin(UniverSheetsDataValidationUIPlugin);
   univer.registerPlugin(UniverFindReplacePlugin);
   univer.registerPlugin(UniverSheetsFindReplacePlugin);
+  univer.registerPlugin(UniverSheetsCrosshairHighlightPlugin);
+  univer.registerPlugin(UniverWatermarkPlugin);
   univer.registerPlugin(UniverSheetsNotePlugin);
   univer.registerPlugin(UniverSheetsNoteUIPlugin);
   univer.registerPlugin(UniverSheetsSortPlugin);
@@ -128,7 +155,13 @@ export function registerSheetUnit(univer: Univer, options: MountUniverEditorOpti
   univer.registerPlugin(UniverSheetsPivotTablePlugin);
   univer.registerPlugin(UniverSheetsPivotTableUIPlugin);
   univer.registerPlugin(UniverSheetsChartPlugin);
-  univer.registerPlugin(UniverSheetsChartUIPlugin);
+  univer.registerPlugin(UniverSheetsChartUIPlugin, {
+    enableChartElementFloatMenu: true,
+  });
+  univer.registerPlugin(UniverSheetsPivotChartPlugin);
+  univer.registerPlugin(UniverSheetsPivotChartUIPlugin);
+  univer.registerPlugin(UniverSheetsSlicerPlugin);
+  univer.registerPlugin(UniverSheetsSlicerUIPlugin);
   univer.registerPlugin(UniverSheetsOutlinePlugin);
   univer.registerPlugin(UniverSheetsOutlineUIPlugin);
   univer.registerPlugin(UniverSheetsShapePlugin);
@@ -150,7 +183,7 @@ export function registerSheetUnit(univer: Univer, options: MountUniverEditorOpti
   });
 
   // print
-  univer.registerPlugin(UniverSheetsPrintPlugin);
+  univer.registerPlugin(UniverSheetsPrintPlugin, { enforceWatermark: true });
 
   // exchange: the Doc client loads too, since a Sheet can embed a Word file
   univer.registerPlugin(UniverExchangeClientPlugin, exchangeClientConfig);

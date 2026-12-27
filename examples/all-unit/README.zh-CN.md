@@ -22,7 +22,7 @@ pnpm example:all-unit
 | --- | --- | --- |
 | 实时协同 | Sheet、Doc、Slide、Board、Base、PDF | 在另一个浏览器打开同一个 Unit |
 | 图片和附件 | 支持插入的编辑器 | 插入图片，文件通过 File Endpoint 上传 |
-| 导入导出 | Sheet、Doc、Slide、Base、PDF | 功能区 Start 标签页的 **File** 菜单：**Open(File)** 和 **Save As**；Base 在表格工具栏右侧的 **File**。导入完成后右下角出现通知，点击其中的链接打开新 Unit |
+| 导入导出 | Sheet、Doc、Slide、Base、PDF；Board（导出 PPTX） | 功能区 Start 标签页的 **File** 菜单：**Open(File)** 和 **Save As**；Base 在表格工具栏右侧的 **File**；Board 在右上角设置菜单的 **Save As → PPTX**。导入完成后右下角出现通知，点击其中的链接打开新 Unit |
 | 嵌入的 Office 附件 | Sheet、Doc | 导入带 Word 或 Excel 嵌入对象的文件，选中后可以预览、下载或转为在线 Unit |
 | 评论 | Sheet、Doc、Slide、Base、Board | Sheet 右键单元格；Doc 在 **Insert** 标签页；Slide 右键元素；Base 在记录的操作里；Board 在左侧工具栏 |
 | 编辑历史 | Sheet、Doc、Slide、Base、Board | Sheet、Doc、Slide、Base 在功能区；Board 在右上角设置菜单 |
@@ -30,7 +30,7 @@ pnpm example:all-unit
 
 导出时使用已转换附件的在线版本，在转换出的 Unit 里做的修改会进入导出文件。
 
-有两处空缺来自包本身：Exchange Service 不转换 Board，Univer 没有 PDF 的评论和历史 UI。
+有两处空缺来自包本身：Univer 没有 Base 的打印 UI，也没有 PDF 的评论和历史 UI。
 每个 `web/univer/units/<type>/index.ts` 注册自己这类 Unit 有的能力，并注明没有的。
 
 PDF 转换在 `@univerjs-pro/exchange-node` 里是可选模块：`server/main.ts` 引入了 `@univerjs-pro/exchange-node/pdf`，

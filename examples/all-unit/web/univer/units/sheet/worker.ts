@@ -1,9 +1,13 @@
 import { UniverProFormulaEnginePlugin } from "@univerjs-pro/engine-formula/worker";
 import { UniverLicensePlugin } from "@univerjs-pro/license";
+import { UniverSheetsPivotChartWorkerPlugin } from "@univerjs-pro/sheets-pivot-chart/worker";
 import { UniverSheetsPivotTablePlugin } from "@univerjs-pro/sheets-pivot/worker";
+import { UniverSheetsSlicerPlugin } from "@univerjs-pro/sheets-slicer/worker";
 import { LocaleType, Univer } from "@univerjs/core";
 import { UniverRPCWorkerThreadPlugin } from "@univerjs/rpc/worker";
+import { UniverSheetsFilterPlugin } from "@univerjs/sheets-filter/worker";
 import { UniverRemoteSheetsFormulaPlugin } from "@univerjs/sheets-formula/worker";
+import { UniverSheetsTablePlugin } from "@univerjs/sheets-table/worker";
 import { UniverSheetsPlugin } from "@univerjs/sheets/worker";
 
 // Formula engine for the edit history viewer, which never calculates on the main thread.
@@ -16,9 +20,13 @@ univer.registerPlugin(UniverLicensePlugin, {
 });
 univer.registerPlugin(UniverProFormulaEnginePlugin);
 univer.registerPlugin(UniverSheetsPlugin, { onlyRegisterFormulaRelatedMutations: true });
-// The viewer's pivot plugin syncs its mutations here. Register it before the RPC plugin, or the first
-// messages arrive before its mutations exist and are reported as unregistered.
+univer.registerPlugin(UniverSheetsFilterPlugin);
+univer.registerPlugin(UniverSheetsTablePlugin);
+// The viewer's pivot/slicer plugins sync their mutations here. Register them before the RPC plugin,
+// or the first messages arrive before their mutations exist and are reported as unregistered.
 univer.registerPlugin(UniverSheetsPivotTablePlugin, { notExecuteFormula: false });
+univer.registerPlugin(UniverSheetsPivotChartWorkerPlugin);
+univer.registerPlugin(UniverSheetsSlicerPlugin, { notExecuteFormula: false });
 univer.registerPlugin(UniverRPCWorkerThreadPlugin);
 univer.registerPlugin(UniverRemoteSheetsFormulaPlugin);
 
