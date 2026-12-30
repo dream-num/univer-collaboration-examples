@@ -1,28 +1,23 @@
 # Branch policy
 
-- `main` is the only long-lived branch. It depends only on publicly released SDK packages, never
-  carries an `.npmrc`, and can always be installed from the public npm registry.
-- A change that works against the published SDK is made on a short-lived branch from `main` and
-  opens a pull request against `main`, whatever it is: a new example, a fix, documentation, or an
-  upgrade to an SDK version that is already public.
-- A change that needs an SDK version that is not on the public registry yet opens its pull request
-  against the `<version>-next` branch, named after the currently published SDK version (for example
-  `1.3.1-next` while 1.3.1 is the published SDK). That branch is created when the first such change
-  is ready, collects everything that waits for the next SDK release, and is the only such branch at
-  a time. There is no permanent `dev` branch.
-- The `-next` branch commits a scoped `.npmrc` pointing `@univerjs` / `@univerjs-pro` at the
-  insider registry (which also proxies the public registry) and pins insiders versions. Feature
-  branches for such changes start from the `-next` branch and open pull requests against it, so they
-  inherit the `.npmrc`.
-- When the SDK version the `-next` branch waits for is on the public registry: on that branch,
-  replace the insiders versions with the released ones, delete the `.npmrc` and reinstall, then open
-  a pull request to `main`, merge it and delete the branch. Exceptionally, when the SDK publishes an
-  intermediate version the branch does not wait for, `main` is upgraded through its own pull request
-  and the `-next` branch then merges `main` and is renamed after the new published version. The
-  procedure is in `docs/upgrading-the-univer-sdk.md`.
+- `main` is the only long-lived branch. It depends only on publicly released stable SDK packages
+  (`X.Y.Z`), never carries an `.npmrc`, and can always be installed from the public npm registry.
+- A change that works against the published stable SDK is made on a short-lived branch from `main`
+  and opens a pull request against `main` (new examples, fixes, documentation, or stable SDK
+  upgrades).
+- `next` is an ephemeral branch that exists only during an active public prerelease cycle
+  (`alpha`, `beta`, `rc`). It is created automatically from `main` by `.github/workflows/sync-public-release.yml`
+  on the first public prerelease, receives subsequent public prerelease sync PRs, and is deleted
+  automatically once the corresponding stable release merges into `main`. Do not create permanent
+  `dev` or `<version>-next` branches.
+- Pre-promotion verification runs (`registry_mode: insider`) verify candidate packages in a
+  temporary PR against `main` without creating a persistent `next` branch and are never merged.
+- If a change requires an unreleased or prerelease public SDK while `next` is active, start a
+  short-lived feature branch from `next` and open a pull request against `next`.
 - The CI `merge-gate` check runs on pull requests targeting `main` and on `main` itself. It fails
   while a committed `.npmrc` points at a non-public registry or any `@univerjs` / `@univerjs-pro`
-  dependency has a pre-release version, so the `-next` branch cannot reach `main` before its
-  dependencies are public. Pull requests into the `-next` branch do not run it.
+  dependency has a pre-release version, so prerelease dependencies cannot land on `main`. Pull
+  requests targeting `next` run `quality` only.
 - Feature branches are short-lived, start from the branch they target, and are deleted after merging.
-- Each example's `package.json` defines its exact SDK versions.
+- Each example's `package.json` pins exact SDK versions. Automated and manual upgrade details are
+  documented in `docs/upgrading-the-univer-sdk.md`.

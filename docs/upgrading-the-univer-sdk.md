@@ -1,112 +1,62 @@
 # Upgrading the Univer SDK
 
-> **Internal workflow notice.** This document describes the internal upgrade
+> **Maintainer workflow notice.** This document describes the SDK upgrade
 > workflow of the `univer-collaboration-examples` repository. It is **not** an
-> external example or tutorial: it assumes maintainer access to the upstream
-> insider npm registry and to this repository's CI settings, and it is not
-> meant to teach general Univer usage. For usage examples, see the directories
-> under `examples/`.
+> external example or tutorial. For runnable examples, see the directories under
+> `examples/`.
 
-The branch policy in [AGENTS.md](../AGENTS.md) applies: `main` depends only on
-the publicly released SDK, changes that need an unreleased SDK wait on the
-`<version>-next` branch named after the currently published version, and each
-example's `package.json` pins exact SDK versions.
+The branch policy in [AGENTS.md](../AGENTS.md) applies: `main` is the only
+long-lived branch and pins publicly released stable SDK versions (`X.Y.Z`),
+while `next` is an ephemeral branch created only during an active public
+prerelease cycle (`alpha` / `beta` / `rc`).
 
-## Which path
+## Automated release sync (default path)
 
-- **The new SDK version is already public**: upgrade on a short-lived branch
-  from `main` and open the pull request against `main`. Steps 1, 2, 4 and 5;
-  skip step 3. If a `-next` branch is waiting for exactly this version, the
-  upgrade is the completion of that branch instead: do steps 4 and 5 there.
-- **Something needs an SDK version that is not public yet**: work on the
-  `-next` branch (steps 1 to 3), creating it from `main` if it does not exist.
-  When upstream publishes the release, finish with steps 4 and 5 on that
-  branch.
+Most SDK upgrades are handled automatically by
+`.github/workflows/sync-public-release.yml` (backed by
+`dream-num/release-actions/sync-public-sdk@v1` with `manage-next-branch: "true"`):
 
-Exception: upstream publishes an intermediate version, such as a patch cut
-from a release branch, that the `-next` branch does not wait for. Then `main`
-is upgraded through its own pull request as above, and afterwards the `-next`
-branch merges `main` and is renamed after the new published version (`git branch -m 1.3.1-next
-1.3.2-next`, then push), keeping its `.npmrc`.
+- **Pre-promotion verification (`registry_mode: insider`)**: verifies candidate
+  packages against `main` in an unmerged verification PR without creating `next`.
+- **Public prerelease (`X.Y.Z-alpha.*` / `beta.*` / `rc.*`, `registry_mode: public`)**:
+  - When `next` does not exist yet, creates `next` from `main` after local bump,
+    lockfile refresh, and public hygiene checks pass, then opens an auto-merge PR
+    targeting `next`.
+  - Subsequent prereleases in the same cycle open auto-merge PRs targeting `next`.
+  - Fails closed if an existing `next` lags behind `main`, preventing a new cycle
+    from building on an expired branch.
+- **Public stable release (`X.Y.Z`, `registry_mode: public`)**:
+  - Opens an auto-merge PR targeting `main` (never commits `.npmrc`).
+  - Once `chore/public-npm-<X.Y.Z>` merges into `main`, the `cleanup-next` job
+    verifies that `next` is a prerelease at or below `X.Y.Z` with no open PRs
+    targeting it, then deletes `next` automatically.
 
-## Workflow
+## Manual adaptation (breaking changes or new APIs)
 
-### 1. Create the branch
+When an automated sync PR fails CI because examples need code adaptations, or
+when updating examples manually against an already-published public SDK version:
 
-```sh
-git fetch origin && git checkout main && git merge --ff-only origin/main
-git checkout -b <version>-next   # the published SDK version it follows, e.g. 1.3.1-next
-```
-
-If the `-next` branch already exists, start a feature branch from it and open
-the pull request against it instead; the feature branch inherits the `.npmrc`.
-For an upgrade to an already public version use any short-lived branch name.
-
-### 2. Bump the SDK pins
-
-- Move every `@univerjs` / `@univerjs-pro` dependency in all
-  `examples/*/package.json` to the exact new version. Independently versioned
-  packages (native bindings such as `engine-formula-rust-binding` and
-  `exchange-node-binding`, plus `@univerjs/icons`) keep their own versions and
-  are only bumped when upstream changes them.
-- Update the `packageExtensions` entries in `pnpm-workspace.yaml` to the same
-  version.
-
-### 3. If the release is not on the public registry yet
-
-Commit a scoped `.npmrc` pointing the Univer scopes at the insider registry,
-which also proxies the public one:
-
-```
-@univerjs:registry=https://insider-npm-registry.univer.work/
-@univerjs-pro:registry=https://insider-npm-registry.univer.work/
-```
-
-Then regenerate the lockfile and verify:
-
-```sh
-pnpm install --no-frozen-lockfile
-pnpm install --frozen-lockfile   # the CI scenario must pass
-pnpm build && pnpm typecheck
-```
-
-Run the examples you touch and smoke-test them in a real browser before
-pushing. Pull requests into the `-next` branch run the `quality` check only, so
-their CI result is meaningful. The `merge-gate` check runs on pull requests
-into `main` and rejects the committed `.npmrc` and the pre-release versions:
-**the `-next` branch cannot be merged into `main` until step 4 is done.**
-
-Known pnpm behavior (no setting can change it): the insider registry's
-metadata reports `registry.npmjs.org` tarball URLs, so pnpm records absolute
-`tarball:` fields for Univer packages in `pnpm-lock.yaml`. Do **not** hand-edit
-the lockfile to remove them; they are canonical public URLs and are rewritten
-naturally on the next re-resolution.
-
-### 4. After upstream promotes the release to the public registry
-
-1. Confirm every `@univerjs` / `@univerjs-pro` package used by the examples is
-   on the public registry (`npm view <pkg>@<version>`).
-2. If step 2 pinned insiders builds (`-insiders.` versions) rather than the
-   final version number, move the pins to the released version first. Then
-   delete the `.npmrc` and reinstall:
+1. **Choose the target branch**:
+   - Stable SDK (`X.Y.Z`): branch from `main` and open the PR against `main`.
+   - Active public prerelease (`X.Y.Z-alpha.*` / `beta.*` / `rc.*`): branch from
+     `next` (or update the open sync PR branch) and open the PR against `next`.
+2. **Bump the SDK pins**:
+   - Update `@univerjs` / `@univerjs-pro` versions in `examples/*/package.json`
+     to the exact target version (independently versioned packages such as native
+     bindings and `@univerjs/icons` keep their own versions unless updated
+     upstream).
+   - If `pnpm-workspace.yaml` defines versioned `packageExtensions` for Univer
+     packages, keep them aligned with the target SDK version (never leave a
+     prerelease pin in `pnpm-workspace.yaml` on `main`).
+3. **Refresh the lockfile and verify**:
 
    ```sh
-   git rm .npmrc
    pnpm install --no-frozen-lockfile
+   pnpm install --frozen-lockfile
+   pnpm build && pnpm test
    ```
 
-3. Verify the lockfile. When the pins did not change, the package set and every
-   integrity hash must be identical to the pre-promotion lockfile, because the
-   promoted tarballs are bit-identical. (Recorded tarball URLs, if any, already
-   point at the public registry and stay valid.) When the pins moved from
-   insiders builds to the release, review the lockfile diff as for any upgrade.
-4. `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, then
-   commit and push.
-
-### 5. Merge
-
-Open the pull request against `main`. Both CI checks must be green (`quality`
-and `merge-gate`), then squash-merge it and delete the branch. The next
-`-next` branch is created only when the first change that needs an unreleased
-SDK is ready. To turn the `merge-gate` check into a hard block, a repository
-admin must add it to the branch protection required status checks.
+4. **Merge**:
+   - Ensure `quality` passes (and `merge-gate` passes for PRs targeting `main`).
+   - Never commit a non-public `.npmrc` or prerelease SDK pins to `main`.
+   - Squash-merge the PR; short-lived branches are deleted automatically on merge.
