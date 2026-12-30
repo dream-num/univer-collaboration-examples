@@ -10,10 +10,11 @@
   on the first public prerelease, receives subsequent public prerelease sync PRs, and is deleted
   automatically once the corresponding stable release merges into `main`. Do not create permanent
   `dev` or `<version>-next` branches.
-- Pre-promotion verification runs (`registry_mode: insider`) verify candidate packages in a
-  temporary PR against `main` without creating a persistent `next` branch and are never merged.
-- If a change requires an unreleased or prerelease public SDK while `next` is active, start a
-  short-lived feature branch from `next` and open a pull request against `next`.
+- Pre-promotion verification runs (`registry_mode: insider`) verify candidate packages in an
+  unmerged verification PR without creating `next` (targeting `main` when `next` does not exist or
+  for stable candidates, and `next` while an active prerelease cycle is underway).
+- If a change requires a prerelease public SDK while `next` is active, start a short-lived feature
+  branch from `next` and open a pull request against `next`.
 - The CI `merge-gate` check runs on pull requests targeting `main` and on `main` itself. It fails
   while a committed `.npmrc` points at a non-public registry or any `@univerjs` / `@univerjs-pro`
   dependency has a pre-release version, so prerelease dependencies cannot land on `main`. Pull

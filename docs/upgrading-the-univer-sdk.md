@@ -17,7 +17,9 @@ Most SDK upgrades are handled automatically by
 `dream-num/release-actions/sync-public-sdk@v1` with `manage-next-branch: "true"`):
 
 - **Pre-promotion verification (`registry_mode: insider`)**: verifies candidate
-  packages against `main` in an unmerged verification PR without creating `next`.
+  packages in an unmerged verification PR without creating `next` (targeting
+  `main` when `next` does not exist or for stable candidates, and `next` while
+  an active prerelease cycle is underway).
 - **Public prerelease (`X.Y.Z-alpha.*` / `beta.*` / `rc.*`, `registry_mode: public`)**:
   - When `next` does not exist yet, creates `next` from `main` after local bump,
     lockfile refresh, and public hygiene checks pass, then opens an auto-merge PR
@@ -42,9 +44,9 @@ when updating examples manually against an already-published public SDK version:
      `next` (or update the open sync PR branch) and open the PR against `next`.
 2. **Bump the SDK pins**:
    - Update `@univerjs` / `@univerjs-pro` versions in `examples/*/package.json`
-     to the exact target version (independently versioned packages such as native
-     bindings and `@univerjs/icons` keep their own versions unless updated
-     upstream).
+     and `tools/*/package.json` to the exact target version (independently
+     versioned packages such as native bindings and `@univerjs/icons` keep their
+     own versions unless updated upstream).
    - If `pnpm-workspace.yaml` defines versioned `packageExtensions` for Univer
      packages, keep them aligned with the target SDK version (never leave a
      prerelease pin in `pnpm-workspace.yaml` on `main`).
