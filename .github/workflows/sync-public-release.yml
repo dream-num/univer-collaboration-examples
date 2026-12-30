@@ -22,11 +22,13 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   sync:
     if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      id-token: write
     concurrency:
       group: sync-public-release-${{ inputs.registry_mode || 'public' }}-${{ inputs.version }}
       cancel-in-progress: false
@@ -61,6 +63,7 @@ jobs:
           version-manifest: examples/quick-start/package.json
           version-package: "@univerjs-pro/collaboration-service"
           bump-univer-deps: "true"
+          manage-next-branch: "true"
           registry-mode: ${{ inputs.registry_mode || 'public' }}
           token: ${{ steps.app-token.outputs.token }}
 
@@ -78,7 +81,11 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.event.pull_request.head.ref, 'chore/public-npm-')
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -97,3 +104,35 @@ jobs:
           version: ${{ steps.parse-version.outputs.version }}
           summary: "Public npm example PR auto-merged into ${{ github.event.pull_request.base.ref }}."
           run-url: ${{ github.event.pull_request.html_url }}
+
+  cleanup-next:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main' &&
+      startsWith(github.event.pull_request.head.ref, 'chore/public-npm-')
+    permissions:
+      contents: write
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - id: parse-version
+        name: Parse released version from PR branch
+        shell: bash
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: echo "version=${HEAD_REF#chore/public-npm-}" >> "$GITHUB_OUTPUT"
+
+      - uses: dream-num/release-actions/sync-public-sdk@v1
+        with:
+          mode: cleanup-next
+          version: ${{ steps.parse-version.outputs.version }}
+          version-manifest: examples/quick-start/package.json
+          version-package: "@univerjs-pro/collaboration-service"
+          token: ${{ github.token }}
